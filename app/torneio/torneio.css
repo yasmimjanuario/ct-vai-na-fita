@@ -150,7 +150,7 @@ button.tn-match:hover { border-color: var(--tn-lime); }
 .tn-match.pronta { border: 2px solid var(--tn-lime); }
 .tn-match.aguardando { opacity: .9; }
 .tn-match.tn-bye { background: transparent; border: 1.5px dashed #9fb3ac; box-shadow: none; }
-.tn-match.tn-bye-empty { visibility: hidden; height: 20px; padding: 0; }
+.tn-match.tn-bye-ghost { visibility: hidden; height: 108px; padding: 0; box-shadow: none; }
 .tn-match-label { display: flex; align-items: center; gap: 6px; font-size: .62rem; font-weight: 900; letter-spacing: .06em; color: #7d8b87; margin: 0 2px 7px; }
 .tn-badge { font-style: normal; border-radius: 999px; padding: 2px 7px; font-size: .58rem; letter-spacing: .02em; }
 .tn-badge.ready { background: var(--tn-lime); color: #23330c; }

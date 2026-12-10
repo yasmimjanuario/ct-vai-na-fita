@@ -490,15 +490,8 @@ function CartaoJogo({ jogo, calc, duplaPorId, admin, abrir, derrotas }: {
   admin: boolean; abrir: (codigo: string) => void; derrotas?: Map<string, number>;
 }) {
   if (jogo.estado === "folga") {
-    const avanca = jogo.a.tipo === "folga" ? jogo.b : jogo.a;
-    const rotulo = jogo.a.tipo === "folga" ? rotuloDaFonte(jogo.fonte_b, calc) : rotuloDaFonte(jogo.fonte_a, calc);
-    if (avanca.tipo === "folga") return <div className="tn-match tn-bye-empty" />;
-    return (
-      <div className="tn-match tn-bye">
-        <span className="tn-match-label">FOLGA • avança direto</span>
-        <div className="tn-slot pending"><span>{avanca.tipo === "dupla" ? nomeDupla(duplaPorId.get(avanca.id)) : rotulo}</span></div>
-      </div>
-    );
+    // Folga não é jogo: ocupa o espaço (para alinhar a chave), mas fica invisível.
+    return <div className="tn-match tn-bye-ghost" aria-hidden="true" />;
   }
   if (jogo.estado === "nao_necessaria") {
     return (
@@ -544,18 +537,29 @@ function ChaveView({ calc, derrotas, duplaPorId, admin, abrir }: {
       {secoes.map((chave) => {
         const jogos = todos.filter((j) => j.chave === chave);
         if (!jogos.length) return null;
-        const rodadas = [...new Set(jogos.map((j) => j.rodada))].sort((a, b) => a - b);
-        const total = Math.max(...rodadas);
+        const total = Math.max(...jogos.map((j) => j.rodada));
+        // Rodadas só de folgas não têm jogo nenhum: não aparecem.
+        const rodadas = [...new Set(jogos.map((j) => j.rodada))]
+          .filter((r) => jogos.some((j) => j.rodada === r && j.estado !== "folga"))
+          .sort((a, b) => a - b);
+        const folgasR1 = chave === "vencedores" ? jogos.filter((j) => j.rodada === 1 && j.estado === "folga").length : 0;
+        const tituloRodada = (rodada: number) => (chave === "vencedores" && rodada === 1 && folgasR1 > 0 ? "Preliminar" : nomeDaRodada(chave, rodada, total));
         return (
           <div key={chave} className={`tn-bracket-section ${chave}`}>
             <h2>{nomeChave[chave]}</h2>
+            {folgasR1 > 0 && (
+              <p className="tn-section-hint">
+                Com {duplaPorId.size} duplas a chave fecha em {jogos.filter((j) => j.rodada === 1).length * 2} vagas: as {folgasR1} primeiras da lista
+                entram direto na 2ª rodada e as demais jogam a preliminar.
+              </p>
+            )}
             {chave === "perdedores" && <p className="tn-section-hint">Quem perde uma vez vem para cá. Perdeu de novo, está fora.</p>}
             {chave === "final" && <p className="tn-section-hint">Se a dupla da chave dos perdedores vencer, as duas ficam com 1 derrota e há final de desempate.</p>}
             <div className="tn-scroll">
               <div className="tn-rounds">
                 {rodadas.map((rodada) => (
                   <div className="tn-round" key={rodada}>
-                    <h3>{nomeDaRodada(chave, rodada, total)}</h3>
+                    <h3>{tituloRodada(rodada)}</h3>
                     <div className="tn-round-games">
                       {jogos.filter((j) => j.rodada === rodada).sort((a, b) => a.posicao - b.posicao).map((j) => (
                         <CartaoJogo key={j.codigo} jogo={j} calc={calc} duplaPorId={duplaPorId} admin={admin} abrir={abrir} derrotas={derrotas} />
