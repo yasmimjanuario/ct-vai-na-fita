@@ -1,487 +1,773 @@
 "use client";
 
-import "./bracket-chain.css";
-
 import Image from "next/image";
 import Link from "next/link";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  calcular, classificar, dependentesComResultado, gerarChave, nomeDaRodada, rotuloDaFonte,
+  type Chave, type PartidaCalculada, type Vaga,
+} from "./bracket";
+import { api, carregarCampeonato, carregarCampeonatos, supabase, type Campeonato, type Categoria, type Dupla, type Partida } from "./dados";
 
-type CategoryId = string;
-type Team = { id: string; player1: string; player2: string; seed: number; losses: number; eliminated: boolean };
-type MatchSource = { type: "team" | "winner" | "loser"; ref: string };
-type Match = { id: string; number: number; round: number; bracket: "principal" | "repescagem"; sourceA: MatchSource; sourceB: MatchSource; winner?: string; bye?: boolean };
-type Tournament = { teams: Team[]; matches: Match[]; round: number; started: boolean; champion?: string; runnerUp?: string };
+type Aba = "chave" | "jogos" | "duplas";
+type DadosCampeonato = { categorias: Categoria[]; duplas: Dupla[]; partidas: Partida[] };
+const vazio: DadosCampeonato = { categorias: [], duplas: [], partidas: [] };
+const PIN_KEY = "ct-torneio-pin";
 
-const emptyTournament = (): Tournament => ({ teams: [], matches: [], round: 0, started: false });
-const storageKey = "ct-vai-na-fita-torneio-v3";
+const nomeDupla = (d?: Dupla) => (d ? `${d.atleta1} & ${d.atleta2}` : "—");
+const nomeChave: Record<Chave, string> = { vencedores: "Chave dos vencedores", perdedores: "Chave dos perdedores", final: "Final" };
 
-const mistoEscolinhaTeams: Team[] = [
-  { id: "nathalia-max", player1: "Nathalia", player2: "Max", seed: 1, losses: 0, eliminated: false },
-  { id: "thamires-renan", player1: "Thamires", player2: "Renan", seed: 2, losses: 0, eliminated: false },
-  { id: "mariana-lucas", player1: "Mariana", player2: "Lucas", seed: 3, losses: 0, eliminated: false },
-  { id: "nathalia-chokito", player1: "Nathalia", player2: "Chokito", seed: 4, losses: 1, eliminated: false },
-  { id: "malu-belas", player1: "Malu", player2: "Belas", seed: 5, losses: 1, eliminated: false },
-  { id: "thais-daniel", player1: "Thais", player2: "Daniel", seed: 6, losses: 0, eliminated: false },
-  { id: "maria-clara-pk", player1: "Maria Clara", player2: "PK", seed: 7, losses: 0, eliminated: false },
-  { id: "gisele-mello", player1: "Gisele", player2: "Mello", seed: 8, losses: 0, eliminated: false },
-  { id: "pietra-tinoco", player1: "Pietra", player2: "Tinoco", seed: 9, losses: 1, eliminated: false },
-  { id: "veronica-miguel", player1: "Verônica", player2: "Miguel", seed: 10, losses: 1, eliminated: false },
-  { id: "tays-renan", player1: "Tays", player2: "Renan", seed: 11, losses: 1, eliminated: false },
-  { id: "dalila-denis", player1: "Dalila", player2: "Dênis", seed: 12, losses: 0, eliminated: false },
-  { id: "brenda-sunny", player1: "Brenda", player2: "Sunny", seed: 13, losses: 0, eliminated: false },
-];
-
-const mistoEscolinhaAtualizado = (): Tournament => ({
-  teams: mistoEscolinhaTeams,
-  started: true,
-  round: 2,
-  matches: [
-    { id: "jogo-1", number: 1, round: 1, bracket: "principal", sourceA: { type: "team", ref: "gisele-mello" }, sourceB: { type: "team", ref: "pietra-tinoco" }, winner: "gisele-mello" },
-    { id: "jogo-2", number: 2, round: 1, bracket: "principal", sourceA: { type: "team", ref: "nathalia-chokito" }, sourceB: { type: "team", ref: "brenda-sunny" }, winner: "brenda-sunny" },
-    { id: "jogo-3", number: 3, round: 1, bracket: "principal", sourceA: { type: "team", ref: "malu-belas" }, sourceB: { type: "team", ref: "dalila-denis" }, winner: "dalila-denis" },
-    { id: "jogo-4", number: 4, round: 1, bracket: "principal", sourceA: { type: "team", ref: "maria-clara-pk" }, sourceB: { type: "team", ref: "veronica-miguel" }, winner: "maria-clara-pk" },
-    { id: "jogo-5", number: 5, round: 1, bracket: "principal", sourceA: { type: "team", ref: "thais-daniel" }, sourceB: { type: "team", ref: "tays-renan" }, winner: "thais-daniel" },
-    { id: "jogo-6", number: 6, round: 2, bracket: "principal", sourceA: { type: "team", ref: "nathalia-max" }, sourceB: { type: "winner", ref: "1" } },
-    { id: "jogo-7", number: 7, round: 2, bracket: "principal", sourceA: { type: "winner", ref: "2" }, sourceB: { type: "winner", ref: "3" } },
-    { id: "jogo-8", number: 8, round: 2, bracket: "principal", sourceA: { type: "team", ref: "thamires-renan" }, sourceB: { type: "winner", ref: "4" } },
-    { id: "jogo-9", number: 9, round: 2, bracket: "principal", sourceA: { type: "team", ref: "mariana-lucas" }, sourceB: { type: "winner", ref: "5" } },
-    { id: "jogo-10", number: 10, round: 2, bracket: "repescagem", sourceA: { type: "loser", ref: "2" }, sourceB: { type: "loser", ref: "3" } },
-    { id: "jogo-11", number: 11, round: 3, bracket: "repescagem", sourceA: { type: "team", ref: "pietra-tinoco" }, sourceB: { type: "winner", ref: "10" } },
-    { id: "jogo-12", number: 12, round: 2, bracket: "repescagem", sourceA: { type: "loser", ref: "4" }, sourceB: { type: "loser", ref: "5" } },
-  ],
-});
-
-const initialData = (): Record<CategoryId, Tournament> => ({
-  "misto-escolinha": mistoEscolinhaAtualizado(),
-  "iniciante-masculino": emptyTournament(),
-});
-
-function categoryName(id: string) {
-  return id.replace(/[-_]+/g, " ").replace(/\b\p{L}/gu, (letter) => letter.toLocaleUpperCase("pt-BR"));
+function formatarData(data: string | null) {
+  if (!data) return "";
+  const [ano, mes, dia] = data.split("-");
+  return `${dia}/${mes}/${ano}`;
 }
 
-function teamName(team?: Team) {
-  return team ? `${team.player1} & ${team.player2}` : "Dupla não encontrada";
+function lerUrl() {
+  if (typeof window === "undefined") return { c: null, cat: null };
+  const p = new URLSearchParams(window.location.search);
+  return { c: p.get("c"), cat: p.get("cat") };
 }
 
-function createRound(teams: Team[], round: number, firstNumber = 1): Match[] {
-  const active = teams.filter((team) => !team.eliminated);
-  const matches: Match[] = [];
+export default function TorneioPage() {
+  const [campeonatos, setCampeonatos] = useState<Campeonato[]>([]);
+  const [campeonatoId, setCampeonatoId] = useState<string | null>(null);
+  const [dados, setDados] = useState<DadosCampeonato>(vazio);
+  const [categoriaId, setCategoriaId] = useState<string | null>(null);
+  const [aba, setAba] = useState<Aba>("chave");
+  const [pin, setPin] = useState<string | null>(null);
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  const [modal, setModal] = useState<null | "login" | "campeonato" | "categoria" | "pin">(null);
+  const [editando, setEditando] = useState<{ id?: string; nome: string; data?: string; local?: string } | null>(null);
+  const [jogoAberto, setJogoAberto] = useState<string | null>(null);
+  const urlInicial = useRef(lerUrl());
 
-  if (active.length === 2) {
-    return [{
-      id: `${round}-final-${active[0].id}-${active[1].id}`, number: firstNumber,
-      round, bracket: "principal",
-      sourceA: { type: "team", ref: active[0].id }, sourceB: { type: "team", ref: active[1].id },
-    }];
-  }
-
-  ([0, 1] as const).forEach((losses) => {
-    const pool = active.filter((team) => team.losses === losses).sort((a, b) => a.seed - b.seed);
-    for (let index = 0; index + 1 < pool.length; index += 2) {
-      matches.push({
-        id: `${round}-${losses}-${pool[index].id}-${pool[index + 1].id}`, number: firstNumber + matches.length,
-        round,
-        bracket: losses === 0 ? "principal" : "repescagem",
-        sourceA: { type: "team", ref: pool[index].id },
-        sourceB: { type: "team", ref: pool[index + 1].id },
-      });
-    }
-    if (pool.length % 2 === 1) {
-      const team = pool[pool.length - 1];
-      matches.push({
-        id: `${round}-${losses}-bye-${team.id}`,
-        number: firstNumber + matches.length,
-        round,
-        bracket: losses === 0 ? "principal" : "repescagem",
-        sourceA: { type: "team", ref: team.id },
-        sourceB: { type: "team", ref: team.id },
-        winner: team.id,
-        bye: true,
-      });
-    }
-  });
-
-  return matches;
-}
-
-function createFirstPhase(teams: Team[]): Match[] {
-  const ordered = [...teams].sort((a, b) => a.seed - b.seed);
-  const matches: Match[] = [];
-  for (let index = 0; index + 1 < ordered.length; index += 2) {
-    const number = matches.length + 1;
-    matches.push({
-      id: `jogo-${number}`,
-      number,
-      round: 1,
-      bracket: "principal",
-      sourceA: { type: "team", ref: ordered[index].id },
-      sourceB: { type: "team", ref: ordered[index + 1].id },
-    });
-  }
-  if (ordered.length % 2 === 1) {
-    const team = ordered[ordered.length - 1];
-    const number = matches.length + 1;
-    matches.push({
-      id: `jogo-${number}-folga`, number, round: 1, bracket: "principal",
-      sourceA: { type: "team", ref: team.id }, sourceB: { type: "team", ref: team.id },
-      winner: team.id, bye: true,
-    });
-  }
-  return matches;
-}
-
-function pairSources(
-  sources: MatchSource[],
-  round: number,
-  bracket: Match["bracket"],
-  firstNumber: number,
-): Match[] {
-  const matches: Match[] = [];
-  for (let index = 0; index < sources.length; index += 2) {
-    const sourceA = sources[index];
-    const sourceB = sources[index + 1] || sourceA;
-    matches.push({
-      id: `jogo-${firstNumber + matches.length}-fase-${round}-${bracket}`,
-      number: firstNumber + matches.length,
-      round,
-      bracket,
-      sourceA,
-      sourceB,
-      bye: !sources[index + 1],
-    });
-  }
-  return matches;
-}
-
-/**
- * Deixa a fase seguinte desenhada antes dos resultados. Assim a chave mostra
- * desde cedo para onde vão vencedores e perdedores, e os nomes entram nas
- * vagas progressivamente conforme cada jogo é concluído.
- */
-function createNextPhaseSkeleton(matches: Match[], fromRound: number): Match[] {
-  const current = matches.filter((match) => match.round === fromRound).sort((a, b) => a.number - b.number);
-  if (!current.length) return [];
-
-  const principal = current.filter((match) => match.bracket === "principal" && !match.bye);
-  const repescagem = current.filter((match) => match.bracket === "repescagem" && !match.bye);
-  const principalSources: MatchSource[] = principal.map((match) => ({ type: "winner", ref: String(match.number) }));
-  const repescagemSources: MatchSource[] = [
-    ...principal.map((match) => ({ type: "loser" as const, ref: String(match.number) })),
-    ...repescagem.map((match) => ({ type: "winner" as const, ref: String(match.number) })),
-  ];
-  const nextRound = fromRound + 1;
-  const firstNumber = Math.max(...matches.map((match) => match.number), 0) + 1;
-  const upper = pairSources(principalSources, nextRound, "principal", firstNumber);
-  const lower = pairSources(repescagemSources, nextRound, "repescagem", firstNumber + upper.length);
-  return [...upper, ...lower];
-}
-
-function ensureNextPhase(tournament: Tournament): Tournament {
-  if (!tournament.started || tournament.champion || !tournament.matches.length) return tournament;
-  const visibleRound = Math.max(tournament.round || 1, 1);
-  const skeleton = createNextPhaseSkeleton(tournament.matches, visibleRound);
-  const sourceKey = (match: Match) => [
-    match.round,
-    match.bracket,
-    match.sourceA.type,
-    match.sourceA.ref,
-    match.sourceB.type,
-    match.sourceB.ref,
-  ].join(":");
-  const existing = new Set(tournament.matches.map(sourceKey));
-  let nextNumber = Math.max(...tournament.matches.map((match) => match.number), 0) + 1;
-  const missing = skeleton
-    .filter((match) => !existing.has(sourceKey(match)))
-    .map((match) => ({ ...match, id: `jogo-${nextNumber}-fase-${match.round}-${match.bracket}`, number: nextNumber++ }));
-  return missing.length ? { ...tournament, matches: [...tournament.matches, ...missing] } : tournament;
-}
-
-export default function TournamentPage() {
-  const [category, setCategory] = useState<CategoryId>("misto-escolinha");
-  const [data, setData] = useState<Record<CategoryId, Tournament>>(initialData);
-  const [player1, setPlayer1] = useState("");
-  const [player2, setPlayer2] = useState("");
-  const [hydrated, setHydrated] = useState(false);
-  const [syncStatus, setSyncStatus] = useState<"loading" | "synced" | "offline" | "saving">("loading");
-
-  const categories = useMemo(
-    () => Object.keys(data).map((id) => ({ id, name: categoryName(id), description: "Categoria cadastrada na planilha" })),
-    [data],
-  );
+  const admin = Boolean(pin);
 
   useEffect(() => {
-    let active = true;
-    async function loadShared() {
-      try {
-        const response = await fetch("/api/tournament", { cache: "no-store" });
-        if (!response.ok) throw new Error("indisponível");
-        const result = await response.json();
-        if (active && result.data && Object.keys(result.data).length) {
-          const prepared = Object.fromEntries(
-            Object.entries(result.data as Record<CategoryId, Tournament>).map(([id, item]) => [
-              id,
-              item.started ? ensureNextPhase(item) : { ...item, matches: [], round: 0 },
-            ]),
-          );
-          setData(prepared);
-          setCategory((current) => prepared[current] ? current : Object.keys(prepared)[0]);
-        }
-        if (active) setSyncStatus("synced");
-      } catch {
-        const saved = window.localStorage.getItem(storageKey);
-        if (saved && active) try { setData(JSON.parse(saved)); } catch { /* usa a chave inicial */ }
-        if (active) setSyncStatus("offline");
-      } finally { if (active) setHydrated(true); }
-    }
-    loadShared();
-    const timer = window.setInterval(loadShared, 10000);
-    return () => { active = false; window.clearInterval(timer); };
+    const salvo = window.localStorage.getItem(PIN_KEY);
+    if (salvo) setPin(salvo);
+  }, []);
+
+  const mostrarAviso = useCallback((texto: string) => {
+    setAviso(texto);
+    window.setTimeout(() => setAviso((atual) => (atual === texto ? null : atual)), 3500);
+  }, []);
+
+  const recarregarCampeonatos = useCallback(async () => {
+    const lista = await carregarCampeonatos();
+    setCampeonatos(lista);
+    setCampeonatoId((atual) => {
+      if (atual && lista.some((c) => c.id === atual)) return atual;
+      const daUrl = urlInicial.current.c;
+      if (daUrl && lista.some((c) => c.id === daUrl)) return daUrl;
+      return lista[0]?.id ?? null;
+    });
+    return lista;
+  }, []);
+
+  const recarregar = useCallback(async (id: string | null) => {
+    if (!id) { setDados(vazio); return; }
+    const novo = await carregarCampeonato(id);
+    setDados(novo);
+    setCategoriaId((atual) => {
+      if (atual && novo.categorias.some((c) => c.id === atual)) return atual;
+      const daUrl = urlInicial.current.cat;
+      if (daUrl && novo.categorias.some((c) => c.id === daUrl)) return daUrl;
+      return novo.categorias[0]?.id ?? null;
+    });
   }, []);
 
   useEffect(() => {
-    if (hydrated) window.localStorage.setItem(storageKey, JSON.stringify(data));
-  }, [data, hydrated]);
+    recarregarCampeonatos()
+      .catch((e: Error) => setErro(e.message))
+      .finally(() => setCarregando(false));
+  }, [recarregarCampeonatos]);
 
-  async function saveShared(nextData: Record<CategoryId, Tournament>) {
-    setSyncStatus("saving");
-    try {
-      const response = await fetch("/api/tournament", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: nextData }) });
-      if (!response.ok) throw new Error("não salvou");
-      setSyncStatus("synced");
-    } catch { setSyncStatus("offline"); }
-  }
-
-  const tournament = data[category] || emptyTournament();
-  const categoryInfo = categories.find((item) => item.id === category) || { id: category, name: categoryName(category), description: "Categoria cadastrada na planilha" };
-  const activeTeams = tournament.teams.filter((team) => !team.eliminated);
-  const currentMatches = tournament.matches.filter((match) => match.round === tournament.round);
-  const roundComplete = currentMatches.length > 0 && currentMatches.every((match) => match.winner);
-
-  const standings = useMemo(
-    () => [...tournament.teams].sort((a, b) => Number(a.eliminated) - Number(b.eliminated) || a.losses - b.losses || a.seed - b.seed),
-    [tournament.teams],
-  );
-
-  function updateTournament(next: Tournament) {
-    setData((current) => {
-      const nextData = { ...current, [category]: next };
-      window.localStorage.setItem(storageKey, JSON.stringify(nextData));
-      void saveShared(nextData);
-      return nextData;
-    });
-  }
-
-  function resolveSource(source: MatchSource): string | undefined {
-    if (source.type === "team") return source.ref;
-    const origin = tournament.matches.find((item) => item.number === Number(source.ref));
-    if (!origin?.winner) return undefined;
-    if (source.type === "winner") return origin.winner;
-    const originA = resolveSource(origin.sourceA);
-    const originB = resolveSource(origin.sourceB);
-    return originA === origin.winner ? originB : originA;
-  }
-
-  function sourceLabel(source: MatchSource) {
-    if (source.type === "team") return teamName(tournament.teams.find((team) => team.id === source.ref));
-    return `${source.type === "winner" ? "Vencedor" : "Perdedor"} do Jogo ${source.ref}`;
-  }
-
-  function addTeam(event: FormEvent) {
-    event.preventDefault();
-    if (!player1.trim() || !player2.trim() || tournament.started) return;
-    const team: Team = {
-      id: crypto.randomUUID(), player1: player1.trim(), player2: player2.trim(),
-      seed: tournament.teams.length + 1, losses: 0, eliminated: false,
+  useEffect(() => {
+    if (!campeonatoId) return;
+    let ativo = true;
+    recarregar(campeonatoId).catch((e: Error) => ativo && setErro(e.message));
+    let timer: number | undefined;
+    const agendar = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { recarregar(campeonatoId).catch(() => undefined); }, 400);
     };
-    updateTournament({ ...tournament, teams: [...tournament.teams, team] });
-    setPlayer1(""); setPlayer2("");
-  }
+    const canal = supabase().channel(`torneio-${campeonatoId}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "partidas" }, agendar)
+      .on("postgres_changes", { event: "*", schema: "public", table: "duplas" }, agendar)
+      .on("postgres_changes", { event: "*", schema: "public", table: "categorias" }, agendar)
+      .subscribe();
+    const polling = window.setInterval(() => { recarregar(campeonatoId).catch(() => undefined); }, 20000);
+    return () => {
+      ativo = false;
+      window.clearTimeout(timer);
+      window.clearInterval(polling);
+      void supabase().removeChannel(canal);
+    };
+  }, [campeonatoId, recarregar]);
 
-  function moveTeam(index: number, direction: -1 | 1) {
-    if (tournament.started) return;
-    const nextIndex = index + direction;
-    if (nextIndex < 0 || nextIndex >= tournament.teams.length) return;
-    const teams = [...tournament.teams];
-    [teams[index], teams[nextIndex]] = [teams[nextIndex], teams[index]];
-    updateTournament({ ...tournament, teams: teams.map((team, seed) => ({ ...team, seed: seed + 1 })) });
-  }
+  useEffect(() => {
+    if (!campeonatoId) return;
+    const p = new URLSearchParams();
+    p.set("c", campeonatoId);
+    if (categoriaId) p.set("cat", categoriaId);
+    window.history.replaceState(null, "", `${window.location.pathname}?${p.toString()}`);
+  }, [campeonatoId, categoriaId]);
 
-  function removeTeam(id: string) {
-    if (tournament.started) return;
-    const teams = tournament.teams.filter((team) => team.id !== id).map((team, seed) => ({ ...team, seed: seed + 1 }));
-    updateTournament({ ...tournament, teams });
-  }
+  const campeonato = campeonatos.find((c) => c.id === campeonatoId) || null;
+  const categoria = dados.categorias.find((c) => c.id === categoriaId) || null;
+  const duplas = useMemo(
+    () => dados.duplas.filter((d) => d.categoria_id === categoriaId).sort((a, b) => a.seed - b.seed),
+    [dados.duplas, categoriaId],
+  );
+  const partidas = useMemo(() => dados.partidas.filter((p) => p.categoria_id === categoriaId), [dados.partidas, categoriaId]);
+  const duplaPorId = useMemo(() => new Map(duplas.map((d) => [d.id, d])), [duplas]);
 
-  function startTournament() {
-    if (tournament.teams.length < 2) return;
-    const round = 1;
-    const first = { ...tournament, started: true, round, matches: createFirstPhase(tournament.teams) };
-    updateTournament(ensureNextPhase(first));
-  }
+  const calculo = useMemo(() => {
+    if (!categoria || categoria.status !== "em_andamento" || !partidas.length) return null;
+    const ids = duplas.map((d) => d.id);
+    const resultados = Object.fromEntries(partidas.map((p) => [p.codigo, p]));
+    const calc = calcular(partidas, resultados, ids);
+    return { calc, cls: classificar(calc, ids) };
+  }, [categoria, partidas, duplas]);
 
-  function selectWinner(matchId: string, winnerId: string) {
-    const match = tournament.matches.find((item) => item.id === matchId);
-    if (!match || match.winner) return;
-    const resolvedTeamA = resolveSource(match.sourceA);
-    const resolvedTeamB = resolveSource(match.sourceB);
-    if (!resolvedTeamA || !resolvedTeamB) return;
-    const loserId = resolvedTeamA === winnerId ? resolvedTeamB : resolvedTeamA;
-    const teams = tournament.teams.map((team) => {
-      if (team.id !== loserId) return team;
-      const losses = team.losses + 1;
-      return { ...team, losses, eliminated: losses >= 2 };
-    });
-    let matches = tournament.matches.map((item) => item.id === matchId ? { ...item, winner: winnerId } : item);
-    const currentPhase = matches.filter((item) => item.round === match.round);
-    const phaseFinished = currentPhase.length > 0 && currentPhase.every((item) => item.winner);
-
-    if (phaseFinished) {
-      const alive = teams.filter((team) => !team.eliminated);
-      if (alive.length === 1) {
-        updateTournament({ ...tournament, teams, matches, champion: alive[0].id, runnerUp: loserId });
-        return;
-      }
-      const nextRoundNumber = Math.max(...matches.map((item) => item.number), 0) + 1;
-      const followingRound = match.round + 1;
-      if (!matches.some((item) => item.round === followingRound)) {
-        matches = [...matches, ...createRound(teams, followingRound, nextRoundNumber)];
-      }
-      const advanced = ensureNextPhase({ ...tournament, teams, matches, round: followingRound });
-      updateTournament(advanced);
-      return;
+  async function executar<T>(acao: () => Promise<T>, sucesso?: string): Promise<T | undefined> {
+    setSalvando(true);
+    try {
+      const r = await acao();
+      if (sucesso) mostrarAviso(sucesso);
+      await recarregar(campeonatoId);
+      return r;
+    } catch (e) {
+      const mensagem = (e as Error).message;
+      mostrarAviso(mensagem);
+      if (/PIN inválido/.test(mensagem)) sairAdmin();
+      return undefined;
+    } finally {
+      setSalvando(false);
     }
-    updateTournament({ ...tournament, teams, matches });
   }
 
-  function resetTournament() {
-    if (!window.confirm(`Reiniciar a categoria ${categoryInfo.name}? Todos os resultados serão apagados.`)) return;
-    updateTournament(emptyTournament());
+  function sairAdmin() {
+    window.localStorage.removeItem(PIN_KEY);
+    setPin(null);
+  }
+
+  // ------------------------------------------------------------- render
+  if (carregando) {
+    return <main className="tn-page"><div className="tn-loading">Carregando campeonatos…</div></main>;
   }
 
   return (
-    <main className="tournament-page">
-      <header className="tournament-header">
-        <Link href="/" aria-label="Voltar para o site do CT">
-          <Image src="/brand/logo-horizontal-branca.png" alt="CT Vai na Fita" width={190} height={70} priority />
-        </Link>
-        <div>
-          <span className="tournament-kicker">CAMPEONATO CT VAI NA FITA</span>
-          <h1>Chaveamento do torneio</h1>
-          <p>Duas vidas na areia: a dupla só é eliminada após a segunda derrota.</p>
+    <main className="tn-page">
+      <header className="tn-header">
+        <div className="tn-header-top">
+          <Link href="/" aria-label="Voltar para o site do CT">
+            <Image src="/brand/logo-horizontal-branca.png" alt="CT Vai na Fita" width={150} height={55} priority />
+          </Link>
+          {admin ? (
+            <div className="tn-admin-chip">
+              <button onClick={() => setModal("pin")}>Trocar PIN</button>
+              <button onClick={sairAdmin}>Sair</button>
+            </div>
+          ) : (
+            <button className="tn-ghost" onClick={() => setModal("login")}>🔒 Organizador</button>
+          )}
         </div>
+        <span className="tn-kicker">CAMPEONATO DE FUTEVÔLEI</span>
+        <h1>{campeonato?.nome || "Campeonatos CT Vai na Fita"}</h1>
+        <p>
+          {campeonato && [formatarData(campeonato.data), campeonato.local].filter(Boolean).join(" • ")}
+          {campeonato && (campeonato.data || campeonato.local) ? " — " : ""}
+          Dupla eliminação: cada dupla pode perder até 2 vezes.
+        </p>
+        {(campeonatos.length > 1 || admin) && (
+          <div className="tn-champ-row">
+            {campeonatos.length > 0 && (
+              <select value={campeonatoId ?? ""} onChange={(e) => { setCategoriaId(null); setCampeonatoId(e.target.value); }} aria-label="Escolher campeonato">
+                {campeonatos.map((c) => <option key={c.id} value={c.id}>{c.nome}{c.data ? ` — ${formatarData(c.data)}` : ""}</option>)}
+              </select>
+            )}
+            {admin && <button className="tn-ghost" onClick={() => { setEditando({ nome: "", data: "", local: "Praia de Icaraí, Niterói" }); setModal("campeonato"); }}>+ Campeonato</button>}
+            {admin && campeonato && <button className="tn-ghost" onClick={() => { setEditando({ id: campeonato.id, nome: campeonato.nome, data: campeonato.data ?? "", local: campeonato.local ?? "" }); setModal("campeonato"); }}>Editar</button>}
+          </div>
+        )}
       </header>
 
-      <nav className="category-tabs" aria-label="Categorias do torneio">
-        {categories.map((item) => (
-          <button key={item.id} className={category === item.id ? "active" : ""} onClick={() => setCategory(item.id)}>
-            <strong>{item.name}</strong><span>{item.description}</span>
-          </button>
-        ))}
-      </nav>
+      {erro && <div className="tn-error">Não foi possível carregar os dados: {erro}</div>}
 
-      <section className="tournament-summary">
-        <div><span>Categoria</span><strong>{categoryInfo.name}</strong></div>
-        <div><span>Duplas</span><strong>{tournament.teams.length}</strong></div>
-        <div><span>Na disputa</span><strong>{activeTeams.length}</strong></div>
-        <div><span>Rodada</span><strong>{tournament.round || "—"}</strong></div>
-        <div><span>Dados</span><strong>{syncStatus === "synced" ? "Compartilhados" : syncStatus === "saving" ? "Salvando…" : syncStatus === "loading" ? "Carregando…" : "Modo local"}</strong></div>
-      </section>
-
-      {!tournament.started ? (
-        <section className="setup-grid">
-          <div className="panel">
-            <div className="panel-heading"><span className="step-number">1</span><div><h2>Adicionar duplas</h2><p>Digite os atletas na ordem atual da competição.</p></div></div>
-            <form className="team-form" onSubmit={addTeam}>
-              <label>Atleta 1<input value={player1} onChange={(e) => setPlayer1(e.target.value)} placeholder="Nome do primeiro atleta" /></label>
-              <span className="team-plus">+</span>
-              <label>Atleta 2<input value={player2} onChange={(e) => setPlayer2(e.target.value)} placeholder="Nome do segundo atleta" /></label>
-              <button className="primary-action" type="submit">Adicionar dupla</button>
-            </form>
-          </div>
-
-          <div className="panel">
-            <div className="panel-heading"><span className="step-number">2</span><div><h2>Definir ordem</h2><p>Use as setas para reproduzir a ordem oficial.</p></div></div>
-            {tournament.teams.length ? <ol className="seed-list">
-              {tournament.teams.map((team, index) => <li key={team.id}>
-                <span className="seed">{index + 1}</span><strong>{teamName(team)}</strong>
-                <div className="seed-actions">
-                  <button onClick={() => moveTeam(index, -1)} disabled={index === 0} aria-label="Subir dupla">↑</button>
-                  <button onClick={() => moveTeam(index, 1)} disabled={index === tournament.teams.length - 1} aria-label="Descer dupla">↓</button>
-                  <button className="remove" onClick={() => removeTeam(team.id)} aria-label="Remover dupla">×</button>
-                </div>
-              </li>)}
-            </ol> : <div className="empty-state"><span>🏐</span><p>As duplas adicionadas aparecerão aqui.</p></div>}
-            <button className="start-action" onClick={startTournament} disabled={tournament.teams.length < 2}>Iniciar torneio com {tournament.teams.length} duplas <span>→</span></button>
-          </div>
+      {!campeonato ? (
+        <section className="tn-empty">
+          <span>🏐</span>
+          <h2>Nenhum campeonato criado ainda</h2>
+          <p>{admin ? "Crie o primeiro campeonato para cadastrar categorias e duplas." : "Entre como organizador para criar o primeiro campeonato."}</p>
+          {admin
+            ? <button className="tn-primary" onClick={() => { setEditando({ nome: "", data: "", local: "Praia de Icaraí, Niterói" }); setModal("campeonato"); }}>Criar campeonato</button>
+            : <button className="tn-primary" onClick={() => setModal("login")}>Entrar como organizador</button>}
         </section>
       ) : (
         <>
-          {tournament.champion ? (
-            <section className="podium-panel">
-              <span className="trophy">🏆</span><p>CAMPEÕES • {categoryInfo.name}</p>
-              <h2>{teamName(tournament.teams.find((team) => team.id === tournament.champion))}</h2>
-              {tournament.runnerUp && <span>Vice-campeões: {teamName(tournament.teams.find((team) => team.id === tournament.runnerUp))}</span>}
-              <button className="secondary-action" onClick={resetTournament}>Criar novo torneio</button>
+          <nav className="tn-cats" aria-label="Categorias">
+            {dados.categorias.map((c) => {
+              const total = dados.duplas.filter((d) => d.categoria_id === c.id).length;
+              return (
+                <button key={c.id} className={c.id === categoriaId ? "active" : ""} onClick={() => { setCategoriaId(c.id); setAba("chave"); }}>
+                  <strong>{c.nome}</strong>
+                  <span>{total} dupla{total === 1 ? "" : "s"} • {c.status === "inscricoes" ? "inscrições" : "em disputa"}</span>
+                </button>
+              );
+            })}
+            {admin && <button className="tn-add-cat" onClick={() => { setEditando({ nome: "" }); setModal("categoria"); }}>+ Categoria</button>}
+          </nav>
+
+          {!categoria ? (
+            <section className="tn-empty">
+              <span>📋</span>
+              <h2>Sem categorias</h2>
+              <p>{admin ? "Adicione categorias como Iniciante Masculino, Misto ou Feminino." : "As categorias aparecerão aqui assim que forem cadastradas."}</p>
             </section>
+          ) : categoria.status === "inscricoes" ? (
+            <Inscricoes
+              categoria={categoria} duplas={duplas} admin={admin} salvando={salvando}
+              salvar={(lista) => executar(() => api.salvarDuplas(pin!, categoria.id, lista))}
+              gerar={() => {
+                const geradas = gerarChave(duplas.length);
+                const folgas = geradas.filter((p) => p.chave === "vencedores" && p.rodada === 1 && p.numero === null).length;
+                const msg = `Gerar a chave com ${duplas.length} duplas?${folgas ? ` ${folgas} dupla(s) do topo da lista terão folga na 1ª rodada.` : ""} Depois disso as duplas ficam travadas.`;
+                if (!window.confirm(msg)) return;
+                void executar(() => api.gerarChave(pin!, categoria.id, geradas), "Chave gerada!");
+              }}
+            />
+          ) : calculo ? (
+            <>
+              {calculo.cls.encerrado && (
+                <section className="tn-podium">
+                  <span className="tn-trophy">🏆</span>
+                  <p>CAMPEÃ • {categoria.nome.toUpperCase()}</p>
+                  <h2>{nomeDupla(duplaPorId.get(calculo.cls.campea!))}</h2>
+                  <div className="tn-podium-rest">
+                    {calculo.cls.vice && <span>🥈 {nomeDupla(duplaPorId.get(calculo.cls.vice))}</span>}
+                    {calculo.cls.terceira && <span>🥉 {nomeDupla(duplaPorId.get(calculo.cls.terceira))}</span>}
+                  </div>
+                </section>
+              )}
+              <div className="tn-tabs" role="tablist">
+                {(["chave", "jogos", "duplas"] as Aba[]).map((item) => (
+                  <button key={item} role="tab" aria-selected={aba === item} className={aba === item ? "active" : ""} onClick={() => setAba(item)}>
+                    {item === "chave" ? "Chave" : item === "jogos" ? "Jogos" : "Duplas"}
+                  </button>
+                ))}
+              </div>
+              {aba === "chave" && <ChaveView calc={calculo.calc} derrotas={calculo.cls.derrotas} duplaPorId={duplaPorId} admin={admin} abrir={setJogoAberto} />}
+              {aba === "jogos" && <JogosView calc={calculo.calc} duplaPorId={duplaPorId} admin={admin} abrir={setJogoAberto} totalV={Math.max(...partidas.filter((p) => p.chave === "vencedores").map((p) => p.rodada))} totalP={Math.max(0, ...partidas.filter((p) => p.chave === "perdedores").map((p) => p.rodada))} />}
+              {aba === "duplas" && <DuplasView duplas={duplas} cls={calculo.cls} />}
+            </>
           ) : (
-            <section className="bracket-section">
-              <div className="bracket-title"><div><span>RODADA {tournament.round}</span><h2>Partidas atuais</h2></div><div className="legend"><span><i className="life life-green" />0 derrotas</span><span><i className="life life-yellow" />1 derrota</span></div></div>
-              <p className="gesture-hint">Arraste para os lados e use dois dedos para aproximar ou afastar.</p>
-              <div className="bracket-scroll" tabIndex={0} aria-label="Chaveamento com rolagem horizontal">
-              <div className="bracket-zoom-content">
-              <div className="bracket-columns bracket-path">
-                {Array.from(new Set(tournament.matches.map((match) => match.round))).sort((a, b) => a - b).map((round, roundIndex, rounds) => {
-                  const matches = tournament.matches.filter((match) => match.round === round).sort((a, b) => a.number - b.number);
-                  const phaseName = roundIndex === rounds.length - 1 ? "Final" : roundIndex === rounds.length - 2 ? "Semifinal" : `Fase ${round}`;
-                  return <div className="bracket-column phase-column" key={round}>
-                    <div className="column-heading"><span>FASE {round}</span><h3>{phaseName}</h3></div>
-                    {matches.length ? matches.map((match) => {
-                      const teamIds = [resolveSource(match.sourceA), resolveSource(match.sourceB)];
-                      const sources = [match.sourceA, match.sourceB];
-                      const isBye = Boolean(match.bye) || (match.sourceA.type === "team" && match.sourceB.type === "team" && match.sourceA.ref === match.sourceB.ref);
-                      const dependent = sources.some((source) => source.type !== "team");
-                      if (isBye) {
-                        const team = tournament.teams.find((item) => item.id === teamIds[0]);
-                        return <div className="match-card bye-match" key={match.id}>
-                          <span className="match-label">FOLGA • {match.bracket === "repescagem" ? "REPESCAGEM" : "CHAVE PRINCIPAL"}</span>
-                          <div className="waiting-team"><span className="seed">{team?.seed}</span><strong>{teamName(team)}</strong><span className="loss-badge">AVANÇA</span></div>
-                        </div>;
-                      }
-                      return <div className={`match-card ${match.bracket} ${dependent ? "dependent-match" : ""}`} key={match.id}>
-                      <span className="match-label">JOGO {match.number} • {match.bracket === "repescagem" ? "REPESCAGEM" : "CHAVE PRINCIPAL"}</span>
-                      <p className="match-route">Jogo {match.number} — {sourceLabel(match.sourceA)} × {sourceLabel(match.sourceB)}</p>
-                      {teamIds.map((teamId, sourceIndex) => {
-                        if (!teamId) return <div className="waiting-team" key={`waiting-${sourceIndex}`}><span className="seed">?</span><strong>{sourceLabel(sources[sourceIndex])}</strong><span className="loss-badge">AGUARDANDO</span></div>;
-                        const team = tournament.teams.find((item) => item.id === teamId)!;
-                        return <button key={teamId} className={match.winner === teamId ? "winner" : match.winner ? "loser" : ""} onClick={() => selectWinner(match.id, teamId)} disabled={Boolean(match.winner)}>
-                          <span className="seed">{team.seed}</span><strong>{teamName(team)}</strong><span className="loss-badge">{team.losses}D</span>
-                        </button>;
-                      })}
-                      {!match.winner && <small>{teamIds.every(Boolean) ? "Toque na dupla vencedora" : "Aguardando o jogo anterior"}</small>}
-                    </div>}) : <div className="bracket-empty">Nenhuma partida nesta chave agora.</div>}
-                  </div>;
-                })}
-              </div>
-              </div>
-              </div>
-              {roundComplete && <p className="phase-auto-note">Fase concluída — preparando automaticamente os próximos jogos.</p>}
-            </section>
+            <section className="tn-empty"><p>Carregando chave…</p></section>
           )}
 
-          <section className="standings-panel">
-            <div className="panel-heading"><span className="step-number">{tournament.champion ? "✓" : tournament.round}</span><div><h2>Situação das duplas</h2><p>Acompanhe vidas, eliminações e classificação.</p></div></div>
-            <div className="standings-table">
-              {standings.map((team) => <div className={team.eliminated ? "eliminated" : ""} key={team.id}>
-                <span className="seed">{team.seed}</span><strong>{teamName(team)}</strong>
-                <span className={`status ${team.eliminated ? "out" : team.losses ? "warning" : "safe"}`}>{team.eliminated ? "Eliminada" : team.losses ? "1 vida" : "2 vidas"}</span>
-              </div>)}
-            </div>
-            {!tournament.champion && <button className="reset-link" onClick={resetTournament}>Reiniciar esta categoria</button>}
-          </section>
+          {admin && categoria && (
+            <section className="tn-admin-tools">
+              <span>Organizador • {categoria.nome}</span>
+              <div>
+                <button onClick={() => { setEditando({ id: categoria.id, nome: categoria.nome }); setModal("categoria"); }}>Renomear categoria</button>
+                {categoria.status === "em_andamento" && (
+                  <button className="danger" onClick={() => {
+                    if (window.confirm(`Reiniciar a chave de ${categoria.nome}? Todos os resultados serão apagados e as duplas voltam a ser editáveis.`)) {
+                      void executar(() => api.reiniciarChave(pin!, categoria.id), "Chave reiniciada.");
+                    }
+                  }}>Reiniciar chave</button>
+                )}
+                <button className="danger" onClick={() => {
+                  if (window.confirm(`Excluir a categoria ${categoria.nome} com todas as duplas e jogos?`)) {
+                    void executar(() => api.excluirCategoria(pin!, categoria.id), "Categoria excluída.").then(() => setCategoriaId(null));
+                  }
+                }}>Excluir categoria</button>
+              </div>
+            </section>
+          )}
         </>
       )}
-      <footer className="tournament-footer"><span>CT VAI NA FITA</span><p>Chaveamento compartilhado e atualizado automaticamente.</p></footer>
+
+      <footer className="tn-footer">
+        <span>CT VAI NA FITA</span>
+        <p>Chave atualizada ao vivo. Compartilhe este link com os atletas.</p>
+      </footer>
+
+      {aviso && <div className="tn-toast" role="status">{aviso}</div>}
+
+      {modal === "login" && (
+        <LoginModal fechar={() => setModal(null)} entrar={async (valor) => {
+          try {
+            await api.verificarPin(valor);
+            window.localStorage.setItem(PIN_KEY, valor);
+            setPin(valor);
+            setModal(null);
+            mostrarAviso("Modo organizador ativado.");
+          } catch (e) { return (e as Error).message; }
+          return null;
+        }} />
+      )}
+
+      {modal === "pin" && (
+        <PinModal fechar={() => setModal(null)} salvar={async (novo) => {
+          const ok = await executar(() => api.trocarPin(pin!, novo), "PIN alterado.");
+          if (ok) { window.localStorage.setItem(PIN_KEY, novo); setPin(novo); setModal(null); }
+        }} />
+      )}
+
+      {modal === "campeonato" && editando && (
+        <FormModal
+          titulo={editando.id ? "Editar campeonato" : "Novo campeonato"}
+          campos={[
+            { nome: "nome", rotulo: "Nome do campeonato", valor: editando.nome, placeholder: "Ex.: Copa CT Vai na Fita 2026" },
+            { nome: "data", rotulo: "Data", valor: editando.data ?? "", tipo: "date" },
+            { nome: "local", rotulo: "Local", valor: editando.local ?? "" },
+          ]}
+          excluir={editando.id ? () => {
+            if (!window.confirm("Excluir este campeonato com todas as categorias, duplas e jogos?")) return;
+            void executar(() => api.excluirCampeonato(pin!, editando.id!), "Campeonato excluído.").then(async () => {
+              setModal(null); setCampeonatoId(null); setCategoriaId(null);
+              await recarregarCampeonatos();
+            });
+          } : undefined}
+          fechar={() => setModal(null)}
+          salvar={async (v) => {
+            if (!v.nome.trim()) return "Informe o nome.";
+            const r = await executar(() => api.salvarCampeonato(pin!, { id: editando.id, nome: v.nome, data: v.data, local: v.local }), "Campeonato salvo.");
+            if (r) { setModal(null); await recarregarCampeonatos(); if (r.id) setCampeonatoId(r.id); }
+            return null;
+          }}
+        />
+      )}
+
+      {modal === "categoria" && editando && campeonato && (
+        <FormModal
+          titulo={editando.id ? "Renomear categoria" : "Nova categoria"}
+          campos={[{ nome: "nome", rotulo: "Nome da categoria", valor: editando.nome, placeholder: "Ex.: Iniciante Masculino" }]}
+          fechar={() => setModal(null)}
+          salvar={async (v) => {
+            if (!v.nome.trim()) return "Informe o nome.";
+            const r = await executar(() => api.salvarCategoria(pin!, { id: editando.id, campeonato_id: campeonato.id, nome: v.nome }), "Categoria salva.");
+            if (r) { setModal(null); if (r.id) setCategoriaId(r.id); }
+            return null;
+          }}
+        />
+      )}
+
+      {jogoAberto && calculo && calculo.calc.get(jogoAberto) && (
+        <ResultadoModal
+          jogo={calculo.calc.get(jogoAberto)!}
+          calc={calculo.calc}
+          partidaId={partidas.find((p) => p.codigo === jogoAberto)!.id}
+          duplaPorId={duplaPorId}
+          salvando={salvando}
+          fechar={() => setJogoAberto(null)}
+          salvar={async (partidaId, vencedor, pa, pb, msg) => {
+            const r = await executar(() => api.registrarResultado(pin!, partidaId, vencedor, pa, pb), msg);
+            if (r) setJogoAberto(null);
+          }}
+        />
+      )}
     </main>
+  );
+}
+
+// ======================================================================
+// Inscrições
+// ======================================================================
+function Inscricoes({ categoria, duplas, admin, salvando, salvar, gerar }: {
+  categoria: Categoria; duplas: Dupla[]; admin: boolean; salvando: boolean;
+  salvar: (lista: Pick<Dupla, "id" | "atleta1" | "atleta2">[]) => Promise<unknown>;
+  gerar: () => void;
+}) {
+  const [a1, setA1] = useState("");
+  const [a2, setA2] = useState("");
+  const lista = duplas.map(({ id, atleta1, atleta2 }) => ({ id, atleta1, atleta2 }));
+
+  async function adicionar(e: FormEvent) {
+    e.preventDefault();
+    if (!a1.trim() || !a2.trim()) return;
+    await salvar([...lista, { id: crypto.randomUUID(), atleta1: a1.trim(), atleta2: a2.trim() }]);
+    setA1(""); setA2("");
+    document.getElementById("tn-atleta1")?.focus();
+  }
+  function mover(i: number, d: -1 | 1) {
+    const j = i + d;
+    if (j < 0 || j >= lista.length) return;
+    const nova = [...lista];
+    [nova[i], nova[j]] = [nova[j], nova[i]];
+    void salvar(nova);
+  }
+  function sortear() {
+    const nova = [...lista];
+    for (let i = nova.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [nova[i], nova[j]] = [nova[j], nova[i]];
+    }
+    void salvar(nova);
+  }
+
+  return (
+    <section className="tn-grid">
+      {admin && (
+        <div className="tn-panel">
+          <div className="tn-panel-head"><span className="tn-step">1</span><div><h2>Adicionar dupla</h2><p>{categoria.nome}</p></div></div>
+          <form className="tn-form" onSubmit={adicionar}>
+            <label>Atleta 1<input id="tn-atleta1" value={a1} onChange={(e) => setA1(e.target.value)} placeholder="Nome do atleta" autoComplete="off" /></label>
+            <label>Atleta 2<input value={a2} onChange={(e) => setA2(e.target.value)} placeholder="Nome do parceiro(a)" autoComplete="off" /></label>
+            <button className="tn-primary" type="submit" disabled={salvando || !a1.trim() || !a2.trim()}>Adicionar dupla</button>
+          </form>
+        </div>
+      )}
+      <div className="tn-panel">
+        <div className="tn-panel-head">
+          <span className="tn-step">{admin ? 2 : "📋"}</span>
+          <div><h2>Duplas inscritas ({duplas.length})</h2><p>{admin ? "A ordem define os cabeças de chave. Use as setas ou sorteie." : "A chave ainda não foi gerada."}</p></div>
+        </div>
+        {duplas.length ? (
+          <ol className="tn-seed-list">
+            {duplas.map((d, i) => (
+              <li key={d.id}>
+                <span className="tn-seed">{i + 1}</span>
+                <strong>{nomeDupla(d)}</strong>
+                {admin && (
+                  <div className="tn-seed-actions">
+                    <button onClick={() => mover(i, -1)} disabled={i === 0 || salvando} aria-label="Subir">↑</button>
+                    <button onClick={() => mover(i, 1)} disabled={i === duplas.length - 1 || salvando} aria-label="Descer">↓</button>
+                    <button className="remove" disabled={salvando} onClick={() => { if (window.confirm(`Remover ${nomeDupla(d)}?`)) void salvar(lista.filter((x) => x.id !== d.id)); }} aria-label="Remover">×</button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ol>
+        ) : <div className="tn-empty-small">Nenhuma dupla cadastrada ainda.</div>}
+        {admin && (
+          <div className="tn-actions">
+            <button className="tn-secondary" onClick={sortear} disabled={duplas.length < 2 || salvando}>🎲 Sortear ordem</button>
+            <button className="tn-dark" onClick={gerar} disabled={duplas.length < 2 || salvando}>Gerar chave com {duplas.length} duplas →</button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+// ======================================================================
+// Chave
+// ======================================================================
+function Vidas({ derrotas }: { derrotas: number }) {
+  return (
+    <span className="tn-lives" title={`${2 - derrotas} vida(s)`}>
+      <i className={derrotas >= 1 ? "lost" : ""} /><i className={derrotas >= 2 ? "lost" : ""} />
+    </span>
+  );
+}
+
+function LinhaDupla({ vaga, rotulo, duplaPorId, vencedor, placar, derrotas }: {
+  vaga: Vaga; rotulo: string; duplaPorId: Map<string, Dupla>; vencedor: boolean | null; placar: number | null;
+  derrotas?: Map<string, number>;
+}) {
+  if (vaga.tipo !== "dupla") {
+    return <div className="tn-slot pending"><span>{vaga.tipo === "folga" ? "Folga" : rotulo}</span></div>;
+  }
+  const dupla = duplaPorId.get(vaga.id);
+  return (
+    <div className={`tn-slot ${vencedor === true ? "win" : vencedor === false ? "lose" : ""}`}>
+      {derrotas && <Vidas derrotas={derrotas.get(vaga.id) ?? 0} />}
+      <strong>{nomeDupla(dupla)}</strong>
+      {placar !== null && <b className="tn-score">{placar}</b>}
+    </div>
+  );
+}
+
+function CartaoJogo({ jogo, calc, duplaPorId, admin, abrir, derrotas }: {
+  jogo: PartidaCalculada; calc: Map<string, PartidaCalculada>; duplaPorId: Map<string, Dupla>;
+  admin: boolean; abrir: (codigo: string) => void; derrotas?: Map<string, number>;
+}) {
+  if (jogo.estado === "folga") {
+    const avanca = jogo.a.tipo === "folga" ? jogo.b : jogo.a;
+    const rotulo = jogo.a.tipo === "folga" ? rotuloDaFonte(jogo.fonte_b, calc) : rotuloDaFonte(jogo.fonte_a, calc);
+    if (avanca.tipo === "folga") return <div className="tn-match tn-bye-empty" />;
+    return (
+      <div className="tn-match tn-bye">
+        <span className="tn-match-label">FOLGA • avança direto</span>
+        <div className="tn-slot pending"><span>{avanca.tipo === "dupla" ? nomeDupla(duplaPorId.get(avanca.id)) : rotulo}</span></div>
+      </div>
+    );
+  }
+  if (jogo.estado === "nao_necessaria") {
+    return (
+      <div className="tn-match tn-bye">
+        <span className="tn-match-label">JOGO {jogo.numero} • DESEMPATE</span>
+        <div className="tn-slot pending"><span>Não foi necessário: a campeã dos vencedores ganhou a final.</span></div>
+      </div>
+    );
+  }
+  const clicavel = admin && (jogo.estado === "pronta" || jogo.estado === "concluida");
+  const concluida = jogo.estado === "concluida";
+  const venceuA = concluida ? jogo.vencedor_id === (jogo.a.tipo === "dupla" ? jogo.a.id : "") : null;
+  const conteudo = (
+    <>
+      <span className="tn-match-label">
+        JOGO {jogo.numero}
+        {jogo.estado === "pronta" && <em className="tn-badge ready">pode jogar</em>}
+        {concluida && <em className="tn-badge done">encerrado</em>}
+      </span>
+      <LinhaDupla vaga={jogo.a} rotulo={rotuloDaFonte(jogo.fonte_a, calc)} duplaPorId={duplaPorId} vencedor={venceuA} placar={concluida ? jogo.placar_a : null} derrotas={derrotas} />
+      <LinhaDupla vaga={jogo.b} rotulo={rotuloDaFonte(jogo.fonte_b, calc)} duplaPorId={duplaPorId} vencedor={venceuA === null ? null : !venceuA} placar={concluida ? jogo.placar_b : null} derrotas={derrotas} />
+      {clicavel && <small>{concluida ? "Toque para editar" : "Toque para lançar o resultado"}</small>}
+    </>
+  );
+  return clicavel
+    ? <button className={`tn-match ${jogo.estado}`} onClick={() => abrir(jogo.codigo)}>{conteudo}</button>
+    : <div className={`tn-match ${jogo.estado}`}>{conteudo}</div>;
+}
+
+function ChaveView({ calc, derrotas, duplaPorId, admin, abrir }: {
+  calc: Map<string, PartidaCalculada>; derrotas: Map<string, number>; duplaPorId: Map<string, Dupla>;
+  admin: boolean; abrir: (codigo: string) => void;
+}) {
+  const todos = [...calc.values()];
+  const secoes: Chave[] = ["vencedores", "perdedores", "final"];
+  return (
+    <section className="tn-bracket">
+      <div className="tn-legend">
+        <span><Vidas derrotas={0} /> 2 vidas</span>
+        <span><Vidas derrotas={1} /> 1 vida</span>
+        <span className="tn-legend-hint">Arraste para o lado para ver todas as rodadas</span>
+      </div>
+      {secoes.map((chave) => {
+        const jogos = todos.filter((j) => j.chave === chave);
+        if (!jogos.length) return null;
+        const rodadas = [...new Set(jogos.map((j) => j.rodada))].sort((a, b) => a - b);
+        const total = Math.max(...rodadas);
+        return (
+          <div key={chave} className={`tn-bracket-section ${chave}`}>
+            <h2>{nomeChave[chave]}</h2>
+            {chave === "perdedores" && <p className="tn-section-hint">Quem perde uma vez vem para cá. Perdeu de novo, está fora.</p>}
+            {chave === "final" && <p className="tn-section-hint">Se a dupla da chave dos perdedores vencer, as duas ficam com 1 derrota e há final de desempate.</p>}
+            <div className="tn-scroll">
+              <div className="tn-rounds">
+                {rodadas.map((rodada) => (
+                  <div className="tn-round" key={rodada}>
+                    <h3>{nomeDaRodada(chave, rodada, total)}</h3>
+                    <div className="tn-round-games">
+                      {jogos.filter((j) => j.rodada === rodada).sort((a, b) => a.posicao - b.posicao).map((j) => (
+                        <CartaoJogo key={j.codigo} jogo={j} calc={calc} duplaPorId={duplaPorId} admin={admin} abrir={abrir} derrotas={derrotas} />
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+// ======================================================================
+// Jogos (lista para operar na quadra)
+// ======================================================================
+function JogosView({ calc, duplaPorId, admin, abrir, totalV, totalP }: {
+  calc: Map<string, PartidaCalculada>; duplaPorId: Map<string, Dupla>; admin: boolean;
+  abrir: (codigo: string) => void; totalV: number; totalP: number;
+}) {
+  const jogos = [...calc.values()].filter((j) => j.numero !== null).sort((a, b) => a.numero! - b.numero!);
+  const grupos: { titulo: string; itens: PartidaCalculada[] }[] = [
+    { titulo: "Prontos para jogar", itens: jogos.filter((j) => j.estado === "pronta") },
+    { titulo: "Aguardando jogos anteriores", itens: jogos.filter((j) => j.estado === "aguardando") },
+    { titulo: "Encerrados", itens: jogos.filter((j) => j.estado === "concluida").reverse() },
+  ];
+  const nome = (v: Vaga, fonte: PartidaCalculada["fonte_a"]) => (v.tipo === "dupla" ? nomeDupla(duplaPorId.get(v.id)) : rotuloDaFonte(fonte, calc));
+  return (
+    <section className="tn-games">
+      {grupos.map((g) => g.itens.length > 0 && (
+        <div key={g.titulo} className="tn-games-group">
+          <h2>{g.titulo} <span>{g.itens.length}</span></h2>
+          {g.itens.map((j) => {
+            const conteudo = (
+              <>
+                <span className="tn-game-num">{j.numero}</span>
+                <div className="tn-game-body">
+                  <span className="tn-game-meta">{nomeChave[j.chave]} • {nomeDaRodada(j.chave, j.rodada, j.chave === "vencedores" ? totalV : totalP)}</span>
+                  <div className={j.estado === "concluida" && j.vencedor_id && j.a.tipo === "dupla" && j.vencedor_id === j.a.id ? "w" : ""}>
+                    {nome(j.a, j.fonte_a)} {j.estado === "concluida" && j.placar_a !== null && <b>{j.placar_a}</b>}
+                  </div>
+                  <div className={j.estado === "concluida" && j.vencedor_id && j.b.tipo === "dupla" && j.vencedor_id === j.b.id ? "w" : ""}>
+                    {nome(j.b, j.fonte_b)} {j.estado === "concluida" && j.placar_b !== null && <b>{j.placar_b}</b>}
+                  </div>
+                </div>
+              </>
+            );
+            const clicavel = admin && (j.estado === "pronta" || j.estado === "concluida");
+            return clicavel
+              ? <button key={j.codigo} className={`tn-game ${j.estado}`} onClick={() => abrir(j.codigo)}>{conteudo}<span className="tn-chevron">›</span></button>
+              : <div key={j.codigo} className={`tn-game ${j.estado}`}>{conteudo}</div>;
+          })}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+// ======================================================================
+// Situação das duplas
+// ======================================================================
+function DuplasView({ duplas, cls }: { duplas: Dupla[]; cls: ReturnType<typeof classificar> }) {
+  const lista = [...duplas].sort((a, b) => {
+    const pos = (d: Dupla) => (d.id === cls.campea ? 0 : d.id === cls.vice ? 1 : d.id === cls.terceira ? 2 : 3);
+    const ea = cls.eliminadaNoJogo.get(a.id) ?? Infinity;
+    const eb = cls.eliminadaNoJogo.get(b.id) ?? Infinity;
+    return pos(a) - pos(b) || eb - ea || (cls.derrotas.get(a.id) ?? 0) - (cls.derrotas.get(b.id) ?? 0) || a.seed - b.seed;
+  });
+  return (
+    <section className="tn-panel tn-standings">
+      {lista.map((d) => {
+        const derrotas = cls.derrotas.get(d.id) ?? 0;
+        const status = d.id === cls.campea ? ["🏆 Campeã", "gold"]
+          : d.id === cls.vice ? ["🥈 Vice", "silver"]
+          : d.id === cls.terceira ? ["🥉 3º lugar", "bronze"]
+          : derrotas >= 2 ? [`Eliminada no jogo ${cls.eliminadaNoJogo.get(d.id) ?? ""}`, "out"]
+          : derrotas === 1 ? ["1 vida", "warning"] : ["2 vidas", "safe"];
+        return (
+          <div key={d.id} className={derrotas >= 2 && !status[1].match(/silver|bronze/) ? "out" : ""}>
+            <span className="tn-seed">{d.seed}</span>
+            <strong>{nomeDupla(d)}</strong>
+            <Vidas derrotas={Math.min(derrotas, 2)} />
+            <span className={`tn-status ${status[1]}`}>{status[0]}</span>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+// ======================================================================
+// Modais
+// ======================================================================
+function Modal({ titulo, fechar, children }: { titulo: string; fechar: () => void; children: React.ReactNode }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && fechar();
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [fechar]);
+  return (
+    <div className="tn-modal-bg" onClick={fechar}>
+      <div className="tn-modal" role="dialog" aria-modal="true" aria-label={titulo} onClick={(e) => e.stopPropagation()}>
+        <div className="tn-modal-head"><h2>{titulo}</h2><button onClick={fechar} aria-label="Fechar">×</button></div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function LoginModal({ fechar, entrar }: { fechar: () => void; entrar: (pin: string) => Promise<string | null> }) {
+  const [valor, setValor] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  return (
+    <Modal titulo="Entrar como organizador" fechar={fechar}>
+      <form className="tn-form" onSubmit={async (e) => { e.preventDefault(); setOcupado(true); setMsg(await entrar(valor)); setOcupado(false); }}>
+        <label>PIN do organizador<input type="password" inputMode="text" autoFocus value={valor} onChange={(e) => setValor(e.target.value)} /></label>
+        {msg && <p className="tn-form-error">{msg}</p>}
+        <button className="tn-primary" disabled={!valor || ocupado}>{ocupado ? "Verificando…" : "Entrar"}</button>
+        <p className="tn-form-note">Só o organizador cadastra duplas e lança resultados. Os atletas acompanham sem senha.</p>
+      </form>
+    </Modal>
+  );
+}
+
+function PinModal({ fechar, salvar }: { fechar: () => void; salvar: (novo: string) => Promise<void> }) {
+  const [novo, setNovo] = useState("");
+  const [conf, setConf] = useState("");
+  return (
+    <Modal titulo="Trocar PIN do organizador" fechar={fechar}>
+      <form className="tn-form" onSubmit={(e) => { e.preventDefault(); void salvar(novo); }}>
+        <label>Novo PIN (mínimo 6 caracteres)<input type="password" value={novo} onChange={(e) => setNovo(e.target.value)} autoFocus /></label>
+        <label>Repita o novo PIN<input type="password" value={conf} onChange={(e) => setConf(e.target.value)} /></label>
+        {conf && novo !== conf && <p className="tn-form-error">Os PINs não conferem.</p>}
+        <button className="tn-primary" disabled={novo.length < 6 || novo !== conf}>Salvar novo PIN</button>
+      </form>
+    </Modal>
+  );
+}
+
+function FormModal({ titulo, campos, fechar, salvar, excluir }: {
+  titulo: string;
+  campos: { nome: string; rotulo: string; valor: string; tipo?: string; placeholder?: string }[];
+  fechar: () => void;
+  salvar: (valores: Record<string, string>) => Promise<string | null>;
+  excluir?: () => void;
+}) {
+  const [valores, setValores] = useState<Record<string, string>>(Object.fromEntries(campos.map((c) => [c.nome, c.valor])));
+  const [msg, setMsg] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  return (
+    <Modal titulo={titulo} fechar={fechar}>
+      <form className="tn-form" onSubmit={async (e) => { e.preventDefault(); setOcupado(true); setMsg(await salvar(valores)); setOcupado(false); }}>
+        {campos.map((c, i) => (
+          <label key={c.nome}>{c.rotulo}
+            <input type={c.tipo || "text"} autoFocus={i === 0} placeholder={c.placeholder} value={valores[c.nome]} onChange={(e) => setValores({ ...valores, [c.nome]: e.target.value })} />
+          </label>
+        ))}
+        {msg && <p className="tn-form-error">{msg}</p>}
+        <button className="tn-primary" disabled={ocupado}>{ocupado ? "Salvando…" : "Salvar"}</button>
+        {excluir && <button type="button" className="tn-link-danger" onClick={excluir}>Excluir campeonato</button>}
+      </form>
+    </Modal>
+  );
+}
+
+function ResultadoModal({ jogo, calc, partidaId, duplaPorId, salvando, fechar, salvar }: {
+  jogo: PartidaCalculada; calc: Map<string, PartidaCalculada>; partidaId: string; duplaPorId: Map<string, Dupla>;
+  salvando: boolean; fechar: () => void;
+  salvar: (partidaId: string, vencedor: string | null, pa: number | null, pb: number | null, msg: string) => Promise<void>;
+}) {
+  const [pa, setPa] = useState(jogo.placar_a?.toString() ?? "");
+  const [pb, setPb] = useState(jogo.placar_b?.toString() ?? "");
+  if (jogo.a.tipo !== "dupla" || jogo.b.tipo !== "dupla") return null;
+  const a = duplaPorId.get(jogo.a.id)!;
+  const b = duplaPorId.get(jogo.b.id)!;
+  const bloqueios = dependentesComResultado(jogo.codigo, calc);
+  const travado = bloqueios.length > 0;
+  const num = (v: string) => (v.trim() === "" ? null : Math.max(0, Math.round(Number(v))));
+  const sugestao = num(pa) !== null && num(pb) !== null && num(pa) !== num(pb) ? (num(pa)! > num(pb)! ? a.id : b.id) : null;
+
+  return (
+    <Modal titulo={`Jogo ${jogo.numero} — ${nomeChave[jogo.chave]}`} fechar={fechar}>
+      <div className="tn-result">
+        <p className="tn-form-note">Placar é opcional. Toque em quem venceu para gravar.</p>
+        {[{ d: a, v: pa, set: setPa }, { d: b, v: pb, set: setPb }].map(({ d, v, set }) => (
+          <div key={d.id} className={`tn-result-row ${jogo.vencedor_id === d.id ? "current" : ""}`}>
+            <strong>{nomeDupla(d)}</strong>
+            <input type="number" inputMode="numeric" min={0} placeholder="pts" value={v} onChange={(e) => set(e.target.value)} aria-label={`Pontos de ${nomeDupla(d)}`} />
+            <button
+              className={sugestao === d.id ? "tn-primary" : "tn-secondary"}
+              disabled={salvando || (travado && jogo.vencedor_id !== d.id)}
+              onClick={() => void salvar(partidaId, d.id, num(pa), num(pb), `Vitória de ${nomeDupla(d)} registrada.`)}
+            >
+              {jogo.vencedor_id === d.id ? "Salvar" : "Venceu"}
+            </button>
+          </div>
+        ))}
+        {travado && (
+          <p className="tn-form-error">
+            O resultado deste jogo já levou duplas para o jogo {bloqueios.map((j) => j.numero).join(", ")}. Para trocar o vencedor, desfaça antes esse(s) jogo(s). O placar pode ser corrigido.
+          </p>
+        )}
+        {jogo.vencedor_id && !travado && (
+          <button className="tn-link-danger" disabled={salvando} onClick={() => void salvar(partidaId, null, null, null, "Resultado desfeito.")}>
+            Desfazer resultado
+          </button>
+        )}
+      </div>
+    </Modal>
   );
 }

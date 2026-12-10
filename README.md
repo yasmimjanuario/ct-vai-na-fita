@@ -31,3 +31,21 @@ npm run vercel-build
 
 - Instagram: [@ctvainafitafutevolei](https://www.instagram.com/ctvainafitafutevolei/)
 - WhatsApp: [(21) 97119-4446](https://wa.me/5521971194446)
+
+## Campeonato de futevôlei (`/torneio`)
+
+Sistema de chaveamento em **dupla eliminação** (cada dupla pode perder até 2 vezes):
+
+- campeonatos com várias categorias e duplas (nome dos dois atletas);
+- ordem das duplas definida manualmente ou por sorteio; números que não fecham a chave geram folgas para as primeiras da lista;
+- chave dos vencedores, chave dos perdedores e grande final — se a dupla vinda dos perdedores vencer, há final de desempate;
+- jogos numerados na ordem em que podem acontecer, com a lista de jogos prontos para a quadra;
+- atletas acompanham pelo link, com atualização ao vivo; só o organizador (PIN) cadastra e lança resultados.
+
+Banco: Supabase (`supabase/migrations/001_torneio.sql`). Variáveis: `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+
+Testes do motor de chaveamento:
+
+```bash
+node --test tests/bracket.test.ts
+```
