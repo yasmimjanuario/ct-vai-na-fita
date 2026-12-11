@@ -550,19 +550,12 @@ function CartaoJogo({ jogo, calc, duplaPorId, admin, abrir, derrotas }: {
 
 function tituloDaRodada(todos: PartidaCalculada[], chave: Chave, rodada: number): string {
   const jogos = todos.filter((j) => j.chave === chave);
+  if (jogos.length === 0) return nomeDaRodada(chave, rodada, rodada);
   const total = Math.max(...jogos.map((j) => j.rodada));
-  const jogosNa = (r: number) => jogos.filter((j) => j.rodada === r && j.estado !== "folga").length;
-  if (chave === "vencedores") {
-    if (rodada === total) return "Final dos vencedores";
-    if (rodada === total - 1 && jogosNa(rodada) === 2) return "Semifinal";
-    if (rodada === total - 2 && jogosNa(rodada) === 4 && jogosNa(rodada + 1) === 2) return "Quartas";
-    return `${rodada}ª rodada`;
-  }
   if (chave === "perdedores") {
-    if (rodada === total) return "Final dos perdedores";
-    // conta só as rodadas que têm jogo de verdade
+    // conta só as fases que têm jogo de verdade
     const visiveis = [...new Set(jogos.filter((j) => j.estado !== "folga").map((j) => j.rodada))].sort((a, b) => a - b);
-    return `${visiveis.indexOf(rodada) + 1}ª rodada`;
+    return `Perdedores fase ${visiveis.indexOf(rodada) + 1}`;
   }
   return nomeDaRodada(chave, rodada, total);
 }

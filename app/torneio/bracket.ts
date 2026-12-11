@@ -433,14 +433,9 @@ export function rotuloDaFonte(fonte: Fonte, calc: Map<string, PartidaCalculada>)
 }
 
 export function nomeDaRodada(chave: Chave, rodada: number, totalRodadas: number): string {
-  if (chave === "final") return rodada === 1 ? "Grande final" : "Final de desempate";
+  if (chave === "final") return rodada === 1 ? "Final" : "Final de desempate";
   if (chave === "vencedores") {
-    const faltam = totalRodadas - rodada;
-    if (faltam === 0) return "Final dos vencedores";
-    if (faltam === 1) return "Semifinal";
-    if (faltam === 2) return "Quartas";
-    return `${rodada}ª rodada`;
+    return rodada === totalRodadas ? "Semifinal" : `${rodada}ª rodada`;
   }
-  if (rodada === totalRodadas) return "Final dos perdedores";
-  return `${rodada}ª rodada`;
+  return `Perdedores fase ${rodada}`;
 }
