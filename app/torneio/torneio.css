@@ -249,30 +249,30 @@ button.tn-game { cursor: pointer; }
 .tn-format strong { display: block; font-size: .9rem; }
 .tn-format small { display: block; color: var(--tn-muted); font-size: .76rem; line-height: 1.4; margin-top: 2px; }
 
-/* Chave no estilo Challonge */
+/* Chave no estilo Challonge, nas cores do CT */
 .tc-dica { margin: 0 0 8px; font-size: .74rem; color: var(--tn-muted); }
-.tc-painel { background: #2a2a2a; border-radius: 14px; padding: 14px 0 18px 10px; }
+.tc-painel { background: var(--tn-deep); border-radius: 14px; padding: 14px 0 18px 10px; }
 .tc-painel .tn-scroll { padding: 0 14px 6px 0; }
 .tc-secao { margin-bottom: 26px; }
 .tc-cabecas { display: flex; margin-bottom: 18px; }
-.tc-cabecas div { flex: none; margin-right: 2px; background: #363636; color: #e8e8e8; font-size: .76rem; font-weight: 700; text-align: center; padding: 6px 4px; }
+.tc-cabecas div { flex: none; margin-right: 2px; background: var(--tn-green); color: #eaf5ec; font-size: .76rem; font-weight: 700; text-align: center; padding: 6px 4px; }
 .tc-area { position: relative; }
 .tc-linhas { position: absolute; inset: 0; pointer-events: none; }
-.tc-linhas line { stroke: #f2f2f2; stroke-width: 1.5; }
-.tc-linhas text { fill: #9a9a9a; font-size: 11px; font-weight: 600; }
+.tc-linhas line { stroke: #cfe6d6; stroke-width: 1.5; }
+.tc-linhas text { fill: #8fb5a6; font-size: 11px; font-weight: 600; }
 .tc-cartao { position: absolute; width: 206px; height: 48px; display: block; padding: 0; margin: 0; border: 0; background: none; border-radius: 4px; text-align: left; color: #fff; font: inherit; overflow: hidden; }
 button.tc-cartao { cursor: pointer; }
-button.tc-cartao:hover .tc-slot { filter: brightness(1.12); }
-.tc-cartao.pronta { outline: 2px solid #b6e34a; outline-offset: 1px; }
-.tc-cartao.sem-jogo { height: auto; padding: 6px 8px; background: #3a3a3a; font-size: .7rem; color: #aaa; }
-.tc-slot { display: flex; align-items: center; height: 24px; background: #6a6a6a; }
-.tc-slot + .tc-slot { border-top: 1px solid #2a2a2a; }
-.tc-seed { flex: none; width: 24px; height: 100%; display: grid; place-items: center; background: #858585; color: #e6e6e6; font-size: .68rem; font-style: normal; }
+button.tc-cartao:hover .tc-slot { filter: brightness(1.15); }
+.tc-cartao.pronta { outline: 2px solid var(--tn-lime); outline-offset: 1px; }
+.tc-cartao.sem-jogo { height: auto; padding: 6px 8px; background: #0e4a43; font-size: .7rem; color: #a9c9be; }
+.tc-slot { display: flex; align-items: center; height: 24px; background: #2f7266; }
+.tc-slot + .tc-slot { border-top: 1px solid var(--tn-deep); }
+.tc-seed { flex: none; width: 24px; height: 100%; display: grid; place-items: center; background: #3f8678; color: #e6f3ea; font-size: .68rem; font-style: normal; }
 .tc-nome { flex: 1; min-width: 0; padding: 0 8px; font-size: .8rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tc-placar { flex: none; width: 30px; height: 100%; display: grid; place-items: center; background: #7a7a7a; font-size: .8rem; }
-.tc-slot.ganhou .tc-placar { background: #f47c2c; color: #fff; }
-.tc-slot.perdeu .tc-nome { opacity: .85; }
-.tc-slot.vazio { background: #4a4a4a; }
-.tc-slot.vazio .tc-seed { background: #5a5a5a; }
-.tc-slot.vazio .tc-nome { color: #bdbdbd; font-weight: 500; font-style: italic; font-size: .72rem; }
-.tc-slot.vazio .tc-placar { background: #555; }
+.tc-placar { flex: none; width: 30px; height: 100%; display: grid; place-items: center; background: #388074; font-size: .8rem; }
+.tc-slot.ganhou .tc-placar { background: var(--tn-lime); color: #1f3a05; font-weight: 800; }
+.tc-slot.perdeu .tc-nome { opacity: .8; }
+.tc-slot.vazio { background: #14564d; }
+.tc-slot.vazio .tc-seed { background: #1c665c; }
+.tc-slot.vazio .tc-nome { color: #a9c9be; font-weight: 500; font-style: italic; font-size: .72rem; }
+.tc-slot.vazio .tc-placar { background: #196158; }
