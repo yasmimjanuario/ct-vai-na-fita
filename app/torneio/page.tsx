@@ -591,8 +591,28 @@ function origemReal(fonte: PartidaCalculada["fonte_a"], calc: Map<string, Partid
 function montarSecao(colunas: PartidaCalculada[][], calc: Map<string, PartidaCalculada>, chave: Chave): Posicionado[] {
   const porCodigo = new Map<string, Posicionado>();
   const todos: Posicionado[] = [];
-  colunas.forEach((jogos, col) => {
-    const ordenados = [...jogos].sort((x, y) => x.posicao - y.posicao);
+  // Para as linhas não se cruzarem, os jogos que alimentam o mesmo jogo ficam um ao lado do outro:
+  // ordena cada coluna, da direita para a esquerda, pela posição relativa do jogo que ela alimenta.
+  const destinoDe = new Map<string, string>();
+  colunas.forEach((jogos) => jogos.forEach((jogo) => {
+    [jogo.fonte_a, jogo.fonte_b].forEach((f) => {
+      const o = origemReal(f, calc, chave);
+      if (o) destinoDe.set(o.codigo, jogo.codigo);
+    });
+  }));
+  const relativa = new Map<string, number>();
+  const ordemDasColunas: PartidaCalculada[][] = colunas.map((j) => [...j].sort((x, y) => x.posicao - y.posicao));
+  for (let col = ordemDasColunas.length - 1; col >= 0; col -= 1) {
+    const jogos = ordemDasColunas[col];
+    const chaveDe = (j: PartidaCalculada) => {
+      const d = destinoDe.get(j.codigo);
+      return d !== undefined && relativa.has(d) ? relativa.get(d)! : Infinity;
+    };
+    const base = new Map(jogos.map((j, i) => [j.codigo, i]));
+    jogos.sort((x, y) => (chaveDe(x) === chaveDe(y) ? base.get(x.codigo)! - base.get(y.codigo)! : chaveDe(x) - chaveDe(y)));
+    jogos.forEach((j, i) => relativa.set(j.codigo, (i + 0.5) / jogos.length));
+  }
+  ordemDasColunas.forEach((ordenados, col) => {
     const itens = ordenados.map((jogo) => {
       const origens = [jogo.fonte_a, jogo.fonte_b]
         .map((f) => origemReal(f, calc, chave))
