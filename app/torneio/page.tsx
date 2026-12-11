@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  calcular, classificar, dependentesComResultado, gerarChave, nomeDaRodada, rotuloDaFonte,
+  calcular, classificar, dependentesComResultado, gerarChave, nomeDaRodada, opcoesDeCabecas, rotuloDaFonte,
   type Chave, type Formato, type PartidaCalculada, type TipoFinal, type Vaga,
 } from "./bracket";
 import { api, carregarCampeonato, carregarCampeonatos, supabase, type Campeonato, type Categoria, type Dupla, type Partida } from "./dados";
@@ -234,11 +234,11 @@ export default function TorneioPage() {
             <Inscricoes
               categoria={categoria} duplas={duplas} admin={admin} salvando={salvando}
               salvar={(lista) => executar(() => api.salvarDuplas(pin!, categoria.id, lista))}
-              gerar={(formato, final) => {
-                const geradas = gerarChave(duplas.length, formato, final);
+              gerar={(formato, final, cabecas) => {
+                const geradas = gerarChave(duplas.length, formato, final, cabecas);
                 const folgas = geradas.filter((p) => p.chave === "vencedores" && p.rodada === 1 && p.numero === null).length;
-                const espera = formato === "todas_jogam" && duplas.length % 2 === 1;
-                const msg = `Gerar a chave com ${duplas.length} duplas?${folgas ? ` ${folgas} dupla(s) do topo da lista passam direto para a 2ª rodada.` : ""}${espera ? " Como o número é ímpar, a dupla 1 da lista espera a 1ª rodada." : ""} Depois disso as duplas ficam travadas.`;
+                const espera = formato === "todas_jogam" && !cabecas && duplas.length % 2 === 1;
+                const msg = `Gerar a chave com ${duplas.length} duplas?${folgas ? ` ${folgas} dupla(s) do topo da lista passam direto para a 2ª rodada.` : ""}${cabecas ? ` As ${cabecas} primeiras da lista são cabeças de chave e estreiam na 2ª rodada; as outras ${duplas.length - cabecas} jogam antes.` : ""}${espera ? " Como o número é ímpar, a dupla 1 da lista espera a 1ª rodada." : ""} Depois disso as duplas ficam travadas.`;
                 if (!window.confirm(msg)) return;
                 void executar(() => api.gerarChave(pin!, categoria.id, geradas), "Chave gerada!");
               }}
@@ -384,10 +384,14 @@ export default function TorneioPage() {
 function Inscricoes({ categoria, duplas, admin, salvando, salvar, gerar }: {
   categoria: Categoria; duplas: Dupla[]; admin: boolean; salvando: boolean;
   salvar: (lista: Pick<Dupla, "id" | "atleta1" | "atleta2">[]) => Promise<unknown>;
-  gerar: (formato: Formato, final: TipoFinal) => void;
+  gerar: (formato: Formato, final: TipoFinal, cabecas?: number) => void;
 }) {
   const [a1, setA1] = useState("");
   const [formato, setFormato] = useState<Formato>("cabecas_de_chave");
+  const opcoes = opcoesDeCabecas(duplas.length);
+  const [escolhido, setEscolhido] = useState(false);
+  const [cabecas, setCabecas] = useState(0);
+  const cabecasAtual = opcoes.includes(cabecas) ? cabecas : opcoes[0] ?? 0;
   const [a2, setA2] = useState("");
   const lista = duplas.map(({ id, atleta1, atleta2 }) => ({ id, atleta1, atleta2 }));
 
@@ -452,18 +456,33 @@ function Inscricoes({ categoria, duplas, admin, salvando, salvar, gerar }: {
           <>
             <div className="tn-format">
               <span>Chaveamento</span>
-              <label className={formato === "cabecas_de_chave" ? "on" : ""}>
-                <input type="radio" name="formato" checked={formato === "cabecas_de_chave"} onChange={() => setFormato("cabecas_de_chave")} />
+              <label className={!escolhido && formato === "cabecas_de_chave" ? "on" : ""}>
+                <input type="radio" name="formato" checked={!escolhido && formato === "cabecas_de_chave"} onChange={() => { setFormato("cabecas_de_chave"); setEscolhido(false); }} />
                 <div><strong>Padrão Challonge</strong><small>A chave fecha em 4, 8, 16 ou 32. Se faltar dupla, as primeiras da lista (cabeças de chave) estreiam na 2ª rodada. Ex.: com 12, as 4 primeiras esperam e 8 jogam a 1ª rodada.</small></div>
               </label>
-              <label className={formato === "todas_jogam" ? "on" : ""}>
-                <input type="radio" name="formato" checked={formato === "todas_jogam"} onChange={() => setFormato("todas_jogam")} />
+              <label className={!escolhido && formato === "todas_jogam" ? "on" : ""}>
+                <input type="radio" name="formato" checked={!escolhido && formato === "todas_jogam"} onChange={() => { setFormato("todas_jogam"); setEscolhido(false); }} />
                 <div><strong>Todas jogam a 1ª rodada</strong><small>Ninguém pula a 1ª rodada; quando sobra número ímpar, 1 dupla espera a rodada.</small></div>
               </label>
+              {opcoes.length > 0 && (
+                <label className={escolhido ? "on" : ""}>
+                  <input type="radio" name="formato" checked={escolhido} onChange={() => { setFormato("todas_jogam"); setEscolhido(true); }} />
+                  <div>
+                    <strong>Escolher as cabeças de chave</strong>
+                    <small>
+                      As primeiras da lista esperam e as outras jogam antes (como no Challonge de 12: 8 jogam e 4 esperam).{" "}
+                      Cabeças de chave:{" "}
+                      <select value={cabecasAtual} onChange={(e) => setCabecas(Number(e.target.value))} onClick={() => setEscolhido(true)}>
+                        {opcoes.map((c) => <option key={c} value={c}>{c} (jogam antes: {duplas.length - c})</option>)}
+                      </select>
+                    </small>
+                  </div>
+                </label>
+              )}
             </div>
             <div className="tn-actions">
               <button className="tn-secondary" onClick={sortear} disabled={duplas.length < 2 || salvando}>🎲 Sortear ordem</button>
-              <button className="tn-dark" onClick={() => gerar(formato, "jogo_unico")} disabled={duplas.length < 2 || salvando}>Gerar chave com {duplas.length} duplas →</button>
+              <button className="tn-dark" onClick={() => gerar(formato, "jogo_unico", escolhido ? cabecasAtual : undefined)} disabled={duplas.length < 2 || salvando}>Gerar chave com {duplas.length} duplas →</button>
             </div>
           </>
         )}

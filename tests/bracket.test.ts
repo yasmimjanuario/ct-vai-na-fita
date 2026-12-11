@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { calcular, classificar, dependentesComResultado, gerarChave, ordemDeSeeds, type Fonte, type Formato, type Resultado } from "../app/torneio/bracket.ts";
+import { opcoesDeCabecas, calcular, classificar, dependentesComResultado, gerarChave, ordemDeSeeds, type Fonte, type Formato, type Resultado } from "../app/torneio/bracket.ts";
 
 const formatos: Formato[] = ["todas_jogam", "cabecas_de_chave"];
 
-function simular(n: number, sorteio: () => number, formato: Formato, final: "com_desempate" | "jogo_unico" = "com_desempate") {
-  const partidas = gerarChave(n, formato, final).filter((p) => p.codigo !== "T3");
+function simular(n: number, sorteio: () => number, formato: Formato, final: "com_desempate" | "jogo_unico" = "com_desempate", cabecas = 0) {
+  const partidas = gerarChave(n, formato, final, cabecas).filter((p) => p.codigo !== "T3");
   const duplas = Array.from({ length: n }, (_, i) => `d${i + 1}`);
   const resultados: Record<string, Resultado> = {};
   let jogados = 0;
@@ -179,4 +179,27 @@ test("disputa de 3º lugar: perdedor da final dos perdedores x perdedor do jogo 
       assert.equal(t3.numero, f1.numero! + 1, "3º lugar é o último jogo, depois da final");
     }
   }
+});
+
+test("cabeças de chave escolhidas: 10 duplas com 2 cabeças, 8 jogam a 1ª rodada", () => {
+  const chave = gerarChave(10, "todas_jogam", "jogo_unico", 2);
+  const r1 = chave.filter((p) => p.codigo.startsWith("V1-"));
+  assert.equal(r1.length, 4);
+  const seedsR1 = r1.flatMap((p) => [p.fonte_a, p.fonte_b]).map((f) => (f.tipo === "seed" ? f.seed : 0));
+  assert.deepEqual([...seedsR1].sort((a, b) => a - b), [3, 4, 5, 6, 7, 8, 9, 10]);
+  for (const [n, c] of [[10, 2], [12, 2], [12, 4], [9, 1], [9, 3], [14, 2], [20, 4]] as const) {
+    for (let t = 0; t < 30; t++) {
+      let x = t + 1;
+      const sorteio = () => { x = (x * 16807) % 2147483647; return x / 2147483647; };
+      const r = simular(n, sorteio, "todas_jogam", "jogo_unico", c);
+      assert.ok(r.cls.encerrado && r.cls.campea, `N=${n} c=${c}`);
+      for (const [id, d] of r.cls.derrotas) assert.ok(d <= 2, `${id} com ${d} derrotas`);
+    }
+  }
+});
+
+test("opções de cabeças de chave são sempre geráveis", () => {
+  for (let n = 4; n <= 40; n++) for (const c of opcoesDeCabecas(n)) gerarChave(n, "todas_jogam", "jogo_unico", c);
+  assert.deepEqual(opcoesDeCabecas(10), [2]);
+  assert.deepEqual(opcoesDeCabecas(12), [2, 4]);
 });

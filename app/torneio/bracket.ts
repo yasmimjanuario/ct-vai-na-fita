@@ -150,17 +150,49 @@ function esqueleto(totalDuplas: number): Omit<PartidaBase, "numero">[] {
  */
 type Vagas = { fonte: Fonte; jogos: number }[];
 
-function esqueletoTodasJogam(totalDuplas: number): Omit<PartidaBase, "numero">[] {
+function esqueletoTodasJogam(totalDuplas: number, cabecas = 0): Omit<PartidaBase, "numero">[] {
   if (totalDuplas < 2) throw new Error("São necessárias pelo menos 2 duplas.");
   const partidas: Omit<PartidaBase, "numero">[] = [];
 
   // 1ª rodada: se ímpar, a dupla 1 (cabeça de chave) espera; as demais jogam 2×último, 3×penúltimo...
   const seeds = Array.from({ length: totalDuplas }, (_, i) => i + 1);
-  const espera = totalDuplas % 2 === 1 ? seeds.shift()! : null;
+  if (cabecas > 0 && (cabecas > (totalDuplas - cabecas) / 2 || (totalDuplas - cabecas) % 2 !== 0)) {
+    throw new Error("Número de cabeças de chave inválido para essa quantidade de duplas.");
+  }
+  const espera = cabecas === 0 && totalDuplas % 2 === 1 ? seeds.shift()! : null;
+  const cabecasDeChave = cabecas > 0 ? seeds.splice(0, cabecas) : [];
   const pares = Array.from({ length: seeds.length / 2 }, (_, k) => [seeds[k], seeds[seeds.length - 1 - k]]);
   const ordemPares = ordemDeSeeds(tamanhoDaChave(Math.max(pares.length, 1))).filter((s) => s <= pares.length);
   let vagas: Vagas = ordemPares.flatMap((s) => pares[s - 1].map((seed) => ({ fonte: { tipo: "seed", seed } as Fonte, jogos: 0 })));
   if (espera) vagas.unshift({ fonte: { tipo: "seed", seed: espera }, jogos: 0 });
+  const primeiraRodadaPronta: Vagas[] = [];
+  let rodadaInicial = 0;
+  if (cabecasDeChave.length > 0) {
+    // As primeiras da lista esperam; as demais jogam a 1ª rodada. Na 2ª, cada cabeça enfrenta
+    // o vencedor do jogo de menor seed (a chave mais fraca).
+    const vencedoras: Fonte[] = [];
+    const perdedoras: Vagas = [];
+    ordemPares.forEach((s, posicao) => {
+      const [a, b] = pares[s - 1];
+      const codigo = cod("V", 1, posicao);
+      partidas.push({ codigo, chave: "vencedores", rodada: 1, posicao, fonte_a: { tipo: "seed", seed: a }, fonte_b: { tipo: "seed", seed: b } });
+      vencedoras.push({ tipo: "vencedor", codigo });
+      perdedoras.push({ fonte: { tipo: "perdedor", codigo }, jogos: 1 });
+    });
+    // do jogo mais fraco (menor seed) para o mais forte
+    const porForca = ordemPares.map((s, i) => ({ s, i })).sort((x, y) => y.s - x.s).map((x) => x.i);
+    const usadas = new Set<number>();
+    const lista: Vagas = [];
+    cabecasDeChave.forEach((seed, k) => {
+      const idx = porForca[k];
+      usadas.add(idx);
+      lista.push({ fonte: { tipo: "seed", seed }, jogos: 0 }, { fonte: vencedoras[idx], jogos: 1 });
+    });
+    vencedoras.forEach((f, i) => { if (!usadas.has(i)) lista.push({ fonte: f, jogos: 1 }); });
+    primeiraRodadaPronta.push(perdedoras);
+    rodadaInicial = 1;
+    vagas = lista;
+  }
 
   /** Joga uma rodada: pareia vizinhos; se ímpar, quem jogou mais espera (empate: o de baixo). */
   const jogarRodada = (lista: Vagas, prefixo: "V" | "P", chave: Chave, rodada: number, esperaForcada?: number) => {
@@ -193,8 +225,8 @@ function esqueletoTodasJogam(totalDuplas: number): Omit<PartidaBase, "numero">[]
   };
 
   // Chave dos vencedores
-  const perdedoresPorRodada: Vagas[] = [];
-  let rodadaV = 0;
+  const perdedoresPorRodada: Vagas[] = [...primeiraRodadaPronta];
+  let rodadaV = rodadaInicial;
   while (vagas.length > 1) {
     rodadaV += 1;
     // Na 1ª rodada quem espera (se ímpar) é a dupla 1, que está na frente da lista
@@ -274,13 +306,21 @@ function disputaDeTerceiro(base: PartidaBase[], calc: Map<string, PartidaCalcula
   };
 }
 
+/** Quantidades de cabeças de chave possíveis (as demais duplas jogam a 1ª rodada). */
+export function opcoesDeCabecas(totalDuplas: number): number[] {
+  const opcoes: number[] = [];
+  for (let c = 1; c <= totalDuplas / 3; c += 1) if ((totalDuplas - c) % 2 === 0 && (totalDuplas - c) / 2 >= c) opcoes.push(c);
+  return opcoes;
+}
+
 /** Gera a chave completa, numerando os jogos na ordem em que podem ser disputados. */
 export function gerarChave(
   totalDuplas: number,
   formato: Formato = "cabecas_de_chave",
   final: TipoFinal = "jogo_unico",
+  cabecas = 0,
 ): PartidaBase[] {
-  const partidasBase = (formato === "todas_jogam" ? esqueletoTodasJogam(totalDuplas) : esqueleto(totalDuplas))
+  const partidasBase = (formato === "todas_jogam" ? esqueletoTodasJogam(totalDuplas, cabecas) : esqueleto(totalDuplas))
     .filter((p) => final === "com_desempate" || p.codigo !== "F2");
   const ids = Array.from({ length: totalDuplas }, (_, i) => `seed-${i + 1}`);
   const sem3 = partidasBase.map((p) => ({ ...p, numero: null as number | null }));
