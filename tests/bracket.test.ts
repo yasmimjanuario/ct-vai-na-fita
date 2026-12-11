@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { calcular, classificar, dependentesComResultado, gerarChave, ordemDeSeeds, type Formato, type Resultado } from "../app/torneio/bracket.ts";
+import { calcular, classificar, dependentesComResultado, gerarChave, ordemDeSeeds, type Fonte, type Formato, type Resultado } from "../app/torneio/bracket.ts";
 
 const formatos: Formato[] = ["todas_jogam", "cabecas_de_chave"];
 
-function simular(n: number, sorteio: () => number, formato: Formato) {
-  const partidas = gerarChave(n, formato);
+function simular(n: number, sorteio: () => number, formato: Formato, final: "com_desempate" | "jogo_unico" = "com_desempate") {
+  const partidas = gerarChave(n, formato, final);
   const duplas = Array.from({ length: n }, (_, i) => `d${i + 1}`);
   const resultados: Record<string, Resultado> = {};
   let jogados = 0;
@@ -110,6 +110,59 @@ test("todas jogam: nenhuma dupla espera duas rodadas seguidas na chave dos vence
       const proxima = [...usadas(r + 1)].map((f) => JSON.parse(f));
       const esperaram = proxima.filter((f) => f.tipo === "seed" || (f.tipo === "vencedor" && !f.codigo.startsWith(`V${r}-`)));
       assert.ok(esperaram.length <= 1, `N=${n}: ${esperaram.length} duplas esperaram na rodada ${r}`);
+    }
+  }
+});
+
+function conferirChallonge(n: number, esperado: Record<number, [string, string]>) {
+  const partidas = gerarChave(n, "cabecas_de_chave", "jogo_unico");
+  const porCodigo = new Map(partidas.map((p) => [p.codigo, p]));
+  const nome = (f: Fonte): string => {
+    if (f.tipo === "seed") return `s${f.seed}`;
+    const origem = porCodigo.get(f.codigo)!;
+    if (origem.numero === null) {
+      const real = [origem.fonte_a, origem.fonte_b].find((x) => !(x.tipo === "seed" && x.seed > n)
+        && !(x.tipo !== "seed" && porCodigo.get(x.codigo)!.numero === null && x.tipo === "perdedor"))!;
+      return nome(real);
+    }
+    return `${f.tipo === "vencedor" ? "W" : "L"}${origem.numero}`;
+  };
+  const jogos = partidas.filter((p) => p.numero !== null).sort((a, b) => a.numero! - b.numero!);
+  assert.equal(jogos.length, Object.keys(esperado).length);
+  for (const p of jogos) {
+    assert.deepEqual([nome(p.fonte_a), nome(p.fonte_b)].sort(), [...esperado[p.numero!]].sort(), `N=${n} jogo ${p.numero} (${p.codigo})`);
+  }
+}
+
+test("8 duplas: chave idêntica ao Challonge (Desafio 2D Intermediário)", () => {
+  conferirChallonge(8, {
+    1: ["s1", "s8"], 2: ["s4", "s5"], 3: ["s2", "s7"], 4: ["s3", "s6"], 5: ["L1", "L2"], 6: ["L3", "L4"],
+    7: ["W1", "W2"], 8: ["W3", "W4"], 9: ["L7", "W6"], 10: ["L8", "W5"], 11: ["W10", "W9"], 12: ["W7", "W8"],
+    13: ["L12", "W11"], 14: ["W12", "W13"],
+  });
+});
+
+test("12 duplas: chave idêntica ao Challonge (jogos 1 a 22 e final única)", () => {
+  conferirChallonge(12, {
+    1: ["s8", "s9"], 2: ["s5", "s12"], 3: ["s7", "s10"], 4: ["s6", "s11"],
+    5: ["s1", "W1"], 6: ["s4", "W2"], 7: ["s2", "W3"], 8: ["s3", "W4"],
+    9: ["L5", "L4"], 10: ["L6", "L3"], 11: ["L7", "L2"], 12: ["L8", "L1"],
+    13: ["W10", "W9"], 14: ["W12", "W11"], 15: ["W5", "W6"], 16: ["W7", "W8"],
+    17: ["L15", "W14"], 18: ["L16", "W13"], 19: ["W17", "W18"], 20: ["W15", "W16"],
+    21: ["L20", "W19"], 22: ["W20", "W21"],
+  });
+});
+
+test("final em jogo único: sempre termina, vice pode sair com 1 derrota", () => {
+  for (const formato of formatos) for (let n = 2; n <= 30; n += 1) {
+    for (let semente = 1; semente <= 10; semente += 1) {
+      const { cls, jogados } = simular(n, gerador(n * 77 + semente), formato, "jogo_unico");
+      assert.equal(jogados, 2 * n - 2, `N=${n}`);
+      for (const [id, d] of cls.derrotas) {
+        if (id === cls.campea) assert.ok(d <= 1);
+        else if (id === cls.vice) assert.ok(d >= 1 && d <= 2);
+        else assert.equal(d, 2);
+      }
     }
   }
 });

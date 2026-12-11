@@ -5,7 +5,7 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   calcular, classificar, dependentesComResultado, gerarChave, nomeDaRodada, rotuloDaFonte,
-  type Chave, type Formato, type PartidaCalculada, type Vaga,
+  type Chave, type Formato, type PartidaCalculada, type TipoFinal, type Vaga,
 } from "./bracket";
 import { api, carregarCampeonato, carregarCampeonatos, supabase, type Campeonato, type Categoria, type Dupla, type Partida } from "./dados";
 
@@ -234,8 +234,8 @@ export default function TorneioPage() {
             <Inscricoes
               categoria={categoria} duplas={duplas} admin={admin} salvando={salvando}
               salvar={(lista) => executar(() => api.salvarDuplas(pin!, categoria.id, lista))}
-              gerar={(formato) => {
-                const geradas = gerarChave(duplas.length, formato);
+              gerar={(formato, final) => {
+                const geradas = gerarChave(duplas.length, formato, final);
                 const folgas = geradas.filter((p) => p.chave === "vencedores" && p.rodada === 1 && p.numero === null).length;
                 const espera = formato === "todas_jogam" && duplas.length % 2 === 1;
                 const msg = `Gerar a chave com ${duplas.length} duplas?${folgas ? ` ${folgas} dupla(s) do topo da lista passam direto para a 2ª rodada.` : ""}${espera ? " Como o número é ímpar, a dupla 1 da lista espera a 1ª rodada." : ""} Depois disso as duplas ficam travadas.`;
@@ -384,10 +384,11 @@ export default function TorneioPage() {
 function Inscricoes({ categoria, duplas, admin, salvando, salvar, gerar }: {
   categoria: Categoria; duplas: Dupla[]; admin: boolean; salvando: boolean;
   salvar: (lista: Pick<Dupla, "id" | "atleta1" | "atleta2">[]) => Promise<unknown>;
-  gerar: (formato: Formato) => void;
+  gerar: (formato: Formato, final: TipoFinal) => void;
 }) {
   const [a1, setA1] = useState("");
-  const [formato, setFormato] = useState<Formato>("todas_jogam");
+  const [formato, setFormato] = useState<Formato>("cabecas_de_chave");
+  const [final, setFinal] = useState<TipoFinal>("com_desempate");
   const [a2, setA2] = useState("");
   const lista = duplas.map(({ id, atleta1, atleta2 }) => ({ id, atleta1, atleta2 }));
 
@@ -451,19 +452,30 @@ function Inscricoes({ categoria, duplas, admin, salvando, salvar, gerar }: {
         {admin && (
           <>
             <div className="tn-format">
-              <span>Formato da 1ª rodada</span>
-              <label className={formato === "todas_jogam" ? "on" : ""}>
-                <input type="radio" name="formato" checked={formato === "todas_jogam"} onChange={() => setFormato("todas_jogam")} />
-                <div><strong>Todas jogam</strong><small>Todas as duplas jogam a 1ª rodada. Se o número for ímpar, só a dupla 1 da lista espera.</small></div>
-              </label>
+              <span>Chaveamento</span>
               <label className={formato === "cabecas_de_chave" ? "on" : ""}>
                 <input type="radio" name="formato" checked={formato === "cabecas_de_chave"} onChange={() => setFormato("cabecas_de_chave")} />
-                <div><strong>Cabeças de chave passam direto</strong><small>A chave fecha em 4, 8 ou 16: as primeiras da lista pulam a 1ª rodada e as demais jogam uma preliminar.</small></div>
+                <div><strong>Padrão Challonge</strong><small>A chave fecha em 4, 8, 16 ou 32. Se faltar dupla, as primeiras da lista (cabeças de chave) estreiam na 2ª rodada. Ex.: com 12, as 4 primeiras esperam e 8 jogam a 1ª rodada.</small></div>
+              </label>
+              <label className={formato === "todas_jogam" ? "on" : ""}>
+                <input type="radio" name="formato" checked={formato === "todas_jogam"} onChange={() => setFormato("todas_jogam")} />
+                <div><strong>Todas jogam a 1ª rodada</strong><small>Ninguém pula a 1ª rodada; quando sobra número ímpar, 1 dupla espera a rodada.</small></div>
+              </label>
+            </div>
+            <div className="tn-format">
+              <span>Final</span>
+              <label className={final === "com_desempate" ? "on" : ""}>
+                <input type="radio" name="final" checked={final === "com_desempate"} onChange={() => setFinal("com_desempate")} />
+                <div><strong>Com desempate</strong><small>Se a dupla da chave dos perdedores vencer a final, há mais um jogo. Ninguém sai com 1 derrota só.</small></div>
+              </label>
+              <label className={final === "jogo_unico" ? "on" : ""}>
+                <input type="radio" name="final" checked={final === "jogo_unico"} onChange={() => setFinal("jogo_unico")} />
+                <div><strong>Jogo único</strong><small>Quem vencer a final é campeã, como nos links do Challonge.</small></div>
               </label>
             </div>
             <div className="tn-actions">
               <button className="tn-secondary" onClick={sortear} disabled={duplas.length < 2 || salvando}>🎲 Sortear ordem</button>
-              <button className="tn-dark" onClick={() => gerar(formato)} disabled={duplas.length < 2 || salvando}>Gerar chave com {duplas.length} duplas →</button>
+              <button className="tn-dark" onClick={() => gerar(formato, final)} disabled={duplas.length < 2 || salvando}>Gerar chave com {duplas.length} duplas →</button>
             </div>
           </>
         )}
@@ -541,11 +553,16 @@ function tituloDaRodada(todos: PartidaCalculada[], chave: Chave, rodada: number)
   const total = Math.max(...jogos.map((j) => j.rodada));
   const jogosNa = (r: number) => jogos.filter((j) => j.rodada === r && j.estado !== "folga").length;
   if (chave === "vencedores") {
-    if (rodada === 1 && jogos.some((j) => j.rodada === 1 && j.estado === "folga")) return "Preliminar";
     if (rodada === total) return "Final dos vencedores";
     if (rodada === total - 1 && jogosNa(rodada) === 2) return "Semifinal";
     if (rodada === total - 2 && jogosNa(rodada) === 4 && jogosNa(rodada + 1) === 2) return "Quartas";
     return `${rodada}ª rodada`;
+  }
+  if (chave === "perdedores") {
+    if (rodada === total) return "Final dos perdedores";
+    // conta só as rodadas que têm jogo de verdade
+    const visiveis = [...new Set(jogos.filter((j) => j.estado !== "folga").map((j) => j.rodada))].sort((a, b) => a - b);
+    return `${visiveis.indexOf(rodada) + 1}ª rodada`;
   }
   return nomeDaRodada(chave, rodada, total);
 }
@@ -578,11 +595,17 @@ function ChaveView({ calc, derrotas, duplaPorId, admin, abrir }: {
             {folgasR1 > 0 && (
               <p className="tn-section-hint">
                 Com {duplaPorId.size} duplas a chave fecha em {jogos.filter((j) => j.rodada === 1).length * 2} vagas: as {folgasR1} primeiras da lista
-                entram direto na 2ª rodada e as demais jogam a preliminar.
+                (cabeças de chave) estreiam na 2ª rodada.
               </p>
             )}
             {chave === "perdedores" && <p className="tn-section-hint">Quem perde uma vez vem para cá. Perdeu de novo, está fora.</p>}
-            {chave === "final" && <p className="tn-section-hint">Se a dupla da chave dos perdedores vencer, as duas ficam com 1 derrota e há final de desempate.</p>}
+            {chave === "final" && (
+              <p className="tn-section-hint">
+                {jogos.some((j) => j.codigo === "F2")
+                  ? "Se a dupla da chave dos perdedores vencer, as duas ficam com 1 derrota e há final de desempate."
+                  : "Jogo único: quem vencer é a campeã."}
+              </p>
+            )}
             <div className="tn-scroll">
               <div className="tn-rounds">
                 {rodadas.map((rodada) => (

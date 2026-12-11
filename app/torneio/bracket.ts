@@ -75,6 +75,7 @@ const cod = (prefixo: string, rodada: number, posicao: number) => `${prefixo}${r
 
 /** Gera o esqueleto completo da chave (sem números de jogo). */
 function esqueleto(totalDuplas: number): Omit<PartidaBase, "numero">[] {
+  // Mesmo chaveamento do Challonge (dupla eliminação com byes para os cabeças de chave)
   if (totalDuplas < 2) throw new Error("São necessárias pelo menos 2 duplas.");
   const tamanho = tamanhoDaChave(totalDuplas);
   const rodadasV = Math.log2(tamanho);
@@ -112,13 +113,21 @@ function esqueleto(totalDuplas: number): Omit<PartidaBase, "numero">[] {
     for (let posicao = 0; posicao < jogos; posicao += 1) {
       // Quem cai da chave de vencedores entra em ordem invertida/cruzada,
       // para evitar repetir confrontos logo em seguida.
-      const cruzada = m % 2 === 1 ? jogos - 1 - posicao : (posicao + Math.floor(jogos / 2)) % jogos;
+      const cruzada = m % 2 === 1 ? jogos - 1 - posicao : posicao;
       partidas.push({
         codigo: cod("P", par, posicao), chave: "perdedores", rodada: par, posicao,
         fonte_a: { tipo: "vencedor", codigo: cod("P", impar, posicao) },
         fonte_b: { tipo: "perdedor", codigo: cod("V", m + 1, cruzada) },
       });
     }
+  }
+
+  // Mesma posição de desenho do Challonge: depois de uma entrada invertida (rodadas 2-3, 6-7...)
+  // a chave dos perdedores é desenhada espelhada.
+  for (const p of partidas) {
+    if (p.chave !== "perdedores" || p.rodada < 2 || Math.floor(p.rodada / 2) % 2 === 0) continue;
+    const naRodada = partidas.filter((x) => x.chave === "perdedores" && x.rodada === p.rodada).length;
+    p.posicao = naRodada - 1 - Number(p.codigo.split("-")[1]) + 1;
   }
 
   // Final e final de desempate
@@ -233,10 +242,27 @@ function esqueletoTodasJogam(totalDuplas: number): Omit<PartidaBase, "numero">[]
 const ordemChave: Record<Chave, number> = { vencedores: 0, perdedores: 1, final: 2 };
 
 export type Formato = "todas_jogam" | "cabecas_de_chave";
+export type TipoFinal = "com_desempate" | "jogo_unico";
+
+/**
+ * Ordem dos jogos igual à do Challonge:
+ * V1, P1, V2, P2, P3, V3, P4, P5, V4, P6, P7, V5 ... e por fim a final.
+ */
+function etapaChallonge(chave: Chave, rodada: number): number {
+  if (chave === "final") return 10000 + rodada;
+  if (chave === "vencedores") return rodada === 1 ? 1 : 3 * (rodada - 1);
+  if (rodada === 1) return 2;
+  return rodada % 2 === 0 ? 3 * (rodada / 2) + 1 : 3 * ((rodada - 1) / 2) + 2;
+}
 
 /** Gera a chave completa, numerando os jogos na ordem em que podem ser disputados. */
-export function gerarChave(totalDuplas: number, formato: Formato = "todas_jogam"): PartidaBase[] {
-  const partidasBase = formato === "todas_jogam" ? esqueletoTodasJogam(totalDuplas) : esqueleto(totalDuplas);
+export function gerarChave(
+  totalDuplas: number,
+  formato: Formato = "cabecas_de_chave",
+  final: TipoFinal = "com_desempate",
+): PartidaBase[] {
+  const partidasBase = (formato === "todas_jogam" ? esqueletoTodasJogam(totalDuplas) : esqueleto(totalDuplas))
+    .filter((p) => final === "com_desempate" || p.codigo !== "F2");
   const base = partidasBase.map((p) => ({ ...p, numero: null as number | null }));
   const ids = Array.from({ length: totalDuplas }, (_, i) => `seed-${i + 1}`);
   const calc = calcular(base, {}, ids);
@@ -255,9 +281,9 @@ export function gerarChave(totalDuplas: number, formato: Formato = "todas_jogam"
 
   const jogaveis = base
     .filter((p) => calc.get(p.codigo)!.estado !== "folga")
-    .sort((x, y) => prof(x.codigo) - prof(y.codigo)
-      || ordemChave[x.chave] - ordemChave[y.chave]
-      || x.rodada - y.rodada
+    .sort((x, y) => (formato === "cabecas_de_chave"
+      ? etapaChallonge(x.chave, x.rodada) - etapaChallonge(y.chave, y.rodada)
+      : prof(x.codigo) - prof(y.codigo) || ordemChave[x.chave] - ordemChave[y.chave] || x.rodada - y.rodada)
       || x.posicao - y.posicao);
   jogaveis.forEach((p, indice) => { p.numero = indice + 1; });
   return base;
@@ -363,7 +389,8 @@ export function classificar(calc: Map<string, PartidaCalculada>, duplas: string[
   const f2 = calc.get("F2");
   let campea: string | null = null;
   let vice: string | null = null;
-  const fim = f2?.estado === "concluida" ? f2 : f2?.estado === "nao_necessaria" ? f1 : undefined;
+  const fim = !f2 ? (f1?.estado === "concluida" ? f1 : undefined)
+    : f2.estado === "concluida" ? f2 : f2.estado === "nao_necessaria" ? f1 : undefined;
   if (fim && fim.vencedor.tipo === "dupla") {
     campea = fim.vencedor.id;
     vice = fim.perdedor.tipo === "dupla" ? fim.perdedor.id : null;
