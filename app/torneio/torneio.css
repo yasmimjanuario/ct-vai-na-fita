@@ -276,3 +276,8 @@ button.tc-cartao:hover .tc-slot { filter: brightness(1.15); }
 .tc-slot.vazio .tc-seed { background: #1c665c; }
 .tc-slot.vazio .tc-nome { color: #a9c9be; font-weight: 500; font-style: italic; font-size: .72rem; }
 .tc-slot.vazio .tc-placar { background: #196158; }
+
+.tn-cabeca { font-style: normal; font-size: .62rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; background: var(--tn-lime); color: #23330c; border-radius: 999px; padding: 3px 8px; white-space: nowrap; }
+.tn-cabecas-escolha { display: block; border: 1.5px solid var(--tn-line); border-radius: 14px; padding: 12px 14px; background: #fff; }
+.tn-cabecas-escolha small { display: block; margin: 4px 0 8px; color: var(--tn-muted); }
+.tn-cabecas-escolha select { width: 100%; padding: 10px; border-radius: 10px; border: 1.5px solid var(--tn-line); font: inherit; background: #fff; }

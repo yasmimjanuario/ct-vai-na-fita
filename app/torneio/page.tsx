@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  calcular, classificar, dependentesComResultado, gerarChave, nomeDaRodada, opcoesDeCabecas, rotuloDaFonte,
+  calcular, classificar, dependentesComResultado, gerarChave, nomeDaRodada, opcoesDeCabecas, rotuloDaFonte, tamanhoDaChave,
   type Chave, type Formato, type PartidaCalculada, type TipoFinal, type Vaga,
 } from "./bracket";
 import { api, carregarCampeonato, carregarCampeonatos, supabase, type Campeonato, type Categoria, type Dupla, type Partida } from "./dados";
@@ -390,6 +390,8 @@ function Inscricoes({ categoria, duplas, admin, salvando, salvar, gerar }: {
   const opcoes = opcoesDeCabecas(duplas.length);
   const [cabecas, setCabecas] = useState(0);
   const cabecasAtual = opcoes.includes(cabecas) ? cabecas : 0;
+  const cabecasAuto = duplas.length >= 3 ? tamanhoDaChave(duplas.length) - duplas.length : 0;
+  const cabecasEfetivas = cabecasAtual > 0 ? cabecasAtual : cabecasAuto;
   const [a2, setA2] = useState("");
   const lista = duplas.map(({ id, atleta1, atleta2 }) => ({ id, atleta1, atleta2 }));
 
@@ -439,6 +441,7 @@ function Inscricoes({ categoria, duplas, admin, salvando, salvar, gerar }: {
               <li key={d.id}>
                 <span className="tn-seed">{i + 1}</span>
                 <strong>{nomeDupla(d)}</strong>
+                {i < cabecasEfetivas && <em className="tn-cabeca">Cabeça de chave</em>}
                 {admin && (
                   <div className="tn-seed-actions">
                     <button onClick={() => mover(i, -1)} disabled={i === 0 || salvando} aria-label="Subir">↑</button>
@@ -463,18 +466,24 @@ function Inscricoes({ categoria, duplas, admin, salvando, salvar, gerar }: {
                       ? `As ${cabecasAtual} primeiras da lista (cabeças de chave) estreiam na 2ª rodada e as outras ${duplas.length - cabecasAtual} jogam antes.`
                       : "A chave fecha em 4, 8, 16 ou 32. Se faltar dupla, as primeiras da lista (cabeças de chave) estreiam na 2ª rodada. Ex.: com 12, as 4 primeiras esperam e 8 jogam a 1ª rodada."}
                   </small>
-                  {opcoes.length > 0 && (
-                    <small>
-                      Cabeças de chave:{" "}
-                      <select value={cabecasAtual} onChange={(e) => setCabecas(Number(e.target.value))}>
-                        <option value={0}>Automático (padrão)</option>
-                        {opcoes.map((c) => <option key={c} value={c}>{c} cabeça(s) de chave, {duplas.length - c} jogam antes</option>)}
-                      </select>
-                    </small>
-                  )}
                 </div>
               </label>
             </div>
+            {duplas.length >= 3 && (
+              <div className="tn-format">
+                <span>Cabeças de chave</span>
+                <label className="tn-cabecas-escolha">
+                  <div>
+                    <strong>Quantas duplas esperam a 1ª rodada?</strong>
+                    <small>As primeiras da lista são as cabeças de chave (use as setas ↑ ↓ para escolher quais).</small>
+                    <select value={cabecasAtual} onChange={(e) => setCabecas(Number(e.target.value))}>
+                      <option value={0}>Automático: {cabecasAuto} cabeça(s), {duplas.length - cabecasAuto} jogam antes</option>
+                      {opcoes.filter((c) => c !== cabecasAuto).map((c) => <option key={c} value={c}>{c} cabeça(s) de chave, {duplas.length - c} jogam antes</option>)}
+                    </select>
+                  </div>
+                </label>
+              </div>
+            )}
             <div className="tn-actions">
               <button className="tn-secondary" onClick={sortear} disabled={duplas.length < 2 || salvando}>🎲 Sortear ordem</button>
               <button className="tn-dark" onClick={() => gerar(cabecasAtual > 0 ? "todas_jogam" : "cabecas_de_chave", "jogo_unico", cabecasAtual > 0 ? cabecasAtual : undefined)} disabled={duplas.length < 2 || salvando}>Gerar chave com {duplas.length} duplas →</button>
