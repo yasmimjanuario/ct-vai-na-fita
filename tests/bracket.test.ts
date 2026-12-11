@@ -5,7 +5,7 @@ import { calcular, classificar, dependentesComResultado, gerarChave, ordemDeSeed
 const formatos: Formato[] = ["todas_jogam", "cabecas_de_chave"];
 
 function simular(n: number, sorteio: () => number, formato: Formato, final: "com_desempate" | "jogo_unico" = "com_desempate") {
-  const partidas = gerarChave(n, formato, final);
+  const partidas = gerarChave(n, formato, final).filter((p) => p.codigo !== "T3");
   const duplas = Array.from({ length: n }, (_, i) => `d${i + 1}`);
   const resultados: Record<string, Resultado> = {};
   let jogados = 0;
@@ -55,7 +55,7 @@ test("toda dupla só sai com 2 derrotas e o campeonato sempre termina", () => {
 
 test("folgas: nenhum jogo de 1ª rodada tem duas folgas e números são sequenciais", () => {
   for (const formato of formatos) for (let n = 2; n <= 64; n += 1) {
-    const partidas = gerarChave(n, formato);
+    const partidas = gerarChave(n, formato, "com_desempate").filter((p) => p.codigo !== "T3");
     const numeros = partidas.map((p) => p.numero).filter((x): x is number => x !== null).sort((a, b) => a - b);
     assert.deepEqual(numeros, numeros.map((_, i) => i + 1));
     // jogos possíveis: 2n-2 + final de desempate
@@ -64,7 +64,7 @@ test("folgas: nenhum jogo de 1ª rodada tem duas folgas e números são sequenci
 });
 
 test("jogo só aparece pronto depois que as duas duplas estão definidas", () => {
-  const partidas = gerarChave(6, "cabecas_de_chave");
+  const partidas = gerarChave(6, "cabecas_de_chave").filter((p) => p.codigo !== "T3");
   const duplas = ["a", "b", "c", "d", "e", "f"];
   const calc = calcular(partidas, {}, duplas);
   const prontas = [...calc.values()].filter((p) => p.estado === "pronta").map((p) => p.numero);
@@ -72,7 +72,7 @@ test("jogo só aparece pronto depois que as duas duplas estão definidas", () =>
 });
 
 test("final de desempate só acontece se a dupla dos perdedores vencer", () => {
-  const partidas = gerarChave(2);
+  const partidas = gerarChave(2, "cabecas_de_chave", "com_desempate").filter((p) => p.codigo !== "T3");
   const duplas = ["a", "b"];
   let calc = calcular(partidas, { "V1-1": { vencedor_id: "a" }, F1: { vencedor_id: "a" } }, duplas);
   assert.equal(calc.get("F2")!.estado, "nao_necessaria");
@@ -83,7 +83,7 @@ test("final de desempate só acontece se a dupla dos perdedores vencer", () => {
 });
 
 test("não deixa desfazer jogo cujo resultado já foi usado", () => {
-  const partidas = gerarChave(4);
+  const partidas = gerarChave(4).filter((p) => p.codigo !== "T3");
   const duplas = ["a", "b", "c", "d"];
   const resultados = { "V1-1": { vencedor_id: "a" }, "V1-2": { vencedor_id: "b" }, "V2-1": { vencedor_id: "a" } };
   const calc = calcular(partidas, resultados, duplas);
@@ -92,7 +92,7 @@ test("não deixa desfazer jogo cujo resultado já foi usado", () => {
 });
 
 test("todas jogam: com 9 duplas, 8 jogam a 1ª rodada e só a dupla 1 espera", () => {
-  const partidas = gerarChave(9, "todas_jogam");
+  const partidas = gerarChave(9, "todas_jogam").filter((p) => p.codigo !== "T3");
   const r1 = partidas.filter((p) => p.chave === "vencedores" && p.rodada === 1);
   assert.equal(r1.length, 4);
   const seeds = r1.flatMap((p) => [p.fonte_a, p.fonte_b]).map((f) => (f.tipo === "seed" ? f.seed : 0)).sort((a, b) => a - b);
@@ -102,7 +102,7 @@ test("todas jogam: com 9 duplas, 8 jogam a 1ª rodada e só a dupla 1 espera", (
 
 test("todas jogam: nenhuma dupla espera duas rodadas seguidas na chave dos vencedores", () => {
   for (let n = 2; n <= 40; n += 1) {
-    const partidas = gerarChave(n, "todas_jogam");
+    const partidas = gerarChave(n, "todas_jogam", "com_desempate").filter((p) => p.codigo !== "T3");
     const usadas = (rodada: number) => new Set(partidas.filter((p) => p.chave === "vencedores" && p.rodada === rodada)
       .flatMap((p) => [p.fonte_a, p.fonte_b]).map((f) => JSON.stringify(f)));
     const rodadas = Math.max(...partidas.filter((p) => p.chave === "vencedores").map((p) => p.rodada));
@@ -115,7 +115,7 @@ test("todas jogam: nenhuma dupla espera duas rodadas seguidas na chave dos vence
 });
 
 function conferirChallonge(n: number, esperado: Record<number, [string, string]>) {
-  const partidas = gerarChave(n, "cabecas_de_chave", "jogo_unico");
+  const partidas = gerarChave(n, "cabecas_de_chave", "jogo_unico").filter((p) => p.codigo !== "T3");
   const porCodigo = new Map(partidas.map((p) => [p.codigo, p]));
   const nome = (f: Fonte): string => {
     if (f.tipo === "seed") return `s${f.seed}`;
@@ -163,6 +163,20 @@ test("final em jogo único: sempre termina, vice pode sair com 1 derrota", () =>
         else if (id === cls.vice) assert.ok(d >= 1 && d <= 2);
         else assert.equal(d, 2);
       }
+    }
+  }
+});
+
+test("disputa de 3º lugar: perdedor da final dos perdedores x perdedor do jogo anterior", () => {
+  for (const formato of ["cabecas_de_chave", "todas_jogam"] as const) {
+    for (let n = 4; n <= 20; n++) {
+      const chave = gerarChave(n, formato);
+      const t3 = chave.find((p) => p.codigo === "T3");
+      assert.ok(t3, `T3 existe com ${n} (${formato})`);
+      assert.ok(t3.numero !== null);
+      assert.equal(chave.some((p) => p.codigo === "F2"), false);
+      const f1 = chave.find((p) => p.codigo === "F1")!;
+      assert.equal(t3.numero, f1.numero! + 1, "3º lugar é o último jogo, depois da final");
     }
   }
 });

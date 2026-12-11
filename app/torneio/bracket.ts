@@ -255,16 +255,37 @@ function etapaChallonge(chave: Chave, rodada: number): number {
   return rodada % 2 === 0 ? 3 * (rodada / 2) + 1 : 3 * ((rodada - 1) / 2) + 2;
 }
 
+/**
+ * Disputa de 3º lugar: perdedor da final dos perdedores contra o perdedor do jogo
+ * anterior que levou à final dos perdedores. Só existe quando os dois jogos existem de verdade.
+ */
+function disputaDeTerceiro(base: PartidaBase[], calc: Map<string, PartidaCalculada>): PartidaBase | null {
+  const perdedores = base.filter((p) => p.chave === "perdedores");
+  if (perdedores.length < 2) return null;
+  const ultima = perdedores.reduce((a, b) => (b.rodada > a.rodada ? b : a));
+  if (calc.get(ultima.codigo)?.estado === "folga") return null;
+  const anterior = [ultima.fonte_a, ultima.fonte_b].find((f) => f.tipo === "vencedor" && f.codigo.startsWith("P"));
+  if (!anterior || anterior.tipo === "seed") return null;
+  if (calc.get(anterior.codigo)?.estado === "folga") return null;
+  return {
+    codigo: "T3", chave: "final", rodada: 3, posicao: 0, numero: null,
+    fonte_a: { tipo: "perdedor", codigo: ultima.codigo },
+    fonte_b: { tipo: "perdedor", codigo: anterior.codigo },
+  };
+}
+
 /** Gera a chave completa, numerando os jogos na ordem em que podem ser disputados. */
 export function gerarChave(
   totalDuplas: number,
   formato: Formato = "cabecas_de_chave",
-  final: TipoFinal = "com_desempate",
+  final: TipoFinal = "jogo_unico",
 ): PartidaBase[] {
   const partidasBase = (formato === "todas_jogam" ? esqueletoTodasJogam(totalDuplas) : esqueleto(totalDuplas))
     .filter((p) => final === "com_desempate" || p.codigo !== "F2");
-  const base = partidasBase.map((p) => ({ ...p, numero: null as number | null }));
   const ids = Array.from({ length: totalDuplas }, (_, i) => `seed-${i + 1}`);
+  const sem3 = partidasBase.map((p) => ({ ...p, numero: null as number | null }));
+  const t3 = disputaDeTerceiro(sem3, calcular(sem3, {}, ids));
+  const base = t3 ? [...sem3, { ...t3, numero: null as number | null }] : sem3;
   const calc = calcular(base, {}, ids);
   const porCodigo = new Map(base.map((p) => [p.codigo, p]));
   const profundidade = new Map<string, number>();
@@ -281,7 +302,7 @@ export function gerarChave(
 
   const jogaveis = base
     .filter((p) => calc.get(p.codigo)!.estado !== "folga")
-    .sort((x, y) => (formato === "cabecas_de_chave"
+    .sort((x, y) => Number(x.codigo === "T3") - Number(y.codigo === "T3") || (formato === "cabecas_de_chave"
       ? etapaChallonge(x.chave, x.rodada) - etapaChallonge(y.chave, y.rodada)
       : prof(x.codigo) - prof(y.codigo) || ordemChave[x.chave] - ordemChave[y.chave] || x.rodada - y.rodada)
       || x.posicao - y.posicao);
@@ -398,10 +419,12 @@ export function classificar(calc: Map<string, PartidaCalculada>, duplas: string[
   const finalPerdedores = [...calc.values()]
     .filter((p) => p.chave === "perdedores")
     .sort((x, y) => y.rodada - x.rodada)[0];
-  const terceira = finalPerdedores?.estado === "concluida" && finalPerdedores.perdedor.tipo === "dupla"
-    ? finalPerdedores.perdedor.id
-    : null;
-  return { campea, vice, terceira, derrotas, eliminadaNoJogo, encerrado: Boolean(campea) };
+  const t3 = calc.get("T3");
+  const decisor = t3 ?? finalPerdedores;
+  const quem = decisor?.estado === "concluida" ? (t3 ? decisor.vencedor : decisor.perdedor) : null;
+  const terceira = quem && quem.tipo === "dupla" ? quem.id : null;
+  const encerrado = Boolean(campea) && (!t3 || t3.estado === "concluida");
+  return { campea, vice, terceira, derrotas, eliminadaNoJogo, encerrado };
 }
 
 /** Jogos com resultado gravado que dependem deste (diretamente ou por folgas). */
@@ -433,7 +456,7 @@ export function rotuloDaFonte(fonte: Fonte, calc: Map<string, PartidaCalculada>)
 }
 
 export function nomeDaRodada(chave: Chave, rodada: number, totalRodadas: number): string {
-  if (chave === "final") return rodada === 1 ? "Final" : "Final de desempate";
+  if (chave === "final") return rodada === 3 ? "Disputa de 3º lugar" : rodada === 1 ? "Final" : "Final de desempate";
   if (chave === "vencedores") {
     return rodada === totalRodadas ? "Semifinal" : `${rodada}ª rodada`;
   }

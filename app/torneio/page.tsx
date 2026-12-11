@@ -388,7 +388,6 @@ function Inscricoes({ categoria, duplas, admin, salvando, salvar, gerar }: {
 }) {
   const [a1, setA1] = useState("");
   const [formato, setFormato] = useState<Formato>("cabecas_de_chave");
-  const [final, setFinal] = useState<TipoFinal>("com_desempate");
   const [a2, setA2] = useState("");
   const lista = duplas.map(({ id, atleta1, atleta2 }) => ({ id, atleta1, atleta2 }));
 
@@ -462,20 +461,9 @@ function Inscricoes({ categoria, duplas, admin, salvando, salvar, gerar }: {
                 <div><strong>Todas jogam a 1ª rodada</strong><small>Ninguém pula a 1ª rodada; quando sobra número ímpar, 1 dupla espera a rodada.</small></div>
               </label>
             </div>
-            <div className="tn-format">
-              <span>Final</span>
-              <label className={final === "com_desempate" ? "on" : ""}>
-                <input type="radio" name="final" checked={final === "com_desempate"} onChange={() => setFinal("com_desempate")} />
-                <div><strong>Com desempate</strong><small>Se a dupla da chave dos perdedores vencer a final, há mais um jogo. Ninguém sai com 1 derrota só.</small></div>
-              </label>
-              <label className={final === "jogo_unico" ? "on" : ""}>
-                <input type="radio" name="final" checked={final === "jogo_unico"} onChange={() => setFinal("jogo_unico")} />
-                <div><strong>Jogo único</strong><small>Quem vencer a final é campeã, como nos links do Challonge.</small></div>
-              </label>
-            </div>
             <div className="tn-actions">
               <button className="tn-secondary" onClick={sortear} disabled={duplas.length < 2 || salvando}>🎲 Sortear ordem</button>
-              <button className="tn-dark" onClick={() => gerar(formato, final)} disabled={duplas.length < 2 || salvando}>Gerar chave com {duplas.length} duplas →</button>
+              <button className="tn-dark" onClick={() => gerar(formato, "jogo_unico")} disabled={duplas.length < 2 || salvando}>Gerar chave com {duplas.length} duplas →</button>
             </div>
           </>
         )}
@@ -560,62 +548,186 @@ function tituloDaRodada(todos: PartidaCalculada[], chave: Chave, rodada: number)
   return nomeDaRodada(chave, rodada, total);
 }
 
-function ChaveView({ calc, derrotas, duplaPorId, admin, abrir }: {
-  calc: Map<string, PartidaCalculada>; derrotas: Map<string, number>; duplaPorId: Map<string, Dupla>;
+// Medidas do desenho da chave (iguais ao Challonge: cartões compactos ligados por linhas)
+const CARTAO_L = 206;
+const COL_L = 252;
+const CARTAO_A = 48;
+const PASSO = 64;
+const CAB_A = 26;
+
+type Posicionado = { jogo: PartidaCalculada; col: number; y: number; origens: Posicionado[] };
+
+/** Acha o jogo real (não-folga) de onde vem uma vaga, atravessando folgas. */
+function origemReal(fonte: PartidaCalculada["fonte_a"], calc: Map<string, PartidaCalculada>, chave: Chave): PartidaCalculada | null {
+  if (fonte.tipo !== "vencedor") return null;
+  const origem = calc.get(fonte.codigo);
+  if (!origem || origem.chave !== chave) return null;
+  if (origem.estado === "folga") {
+    const real = origem.a.tipo === "folga" ? origem.fonte_b : origem.fonte_a;
+    return origemReal(real, calc, chave);
+  }
+  return origem;
+}
+
+function montarSecao(colunas: PartidaCalculada[][], calc: Map<string, PartidaCalculada>, chave: Chave): Posicionado[] {
+  const porCodigo = new Map<string, Posicionado>();
+  const todos: Posicionado[] = [];
+  colunas.forEach((jogos, col) => {
+    const ordenados = [...jogos].sort((x, y) => x.posicao - y.posicao);
+    const itens = ordenados.map((jogo) => {
+      const origens = [jogo.fonte_a, jogo.fonte_b]
+        .map((f) => origemReal(f, calc, chave))
+        .filter((o): o is PartidaCalculada => o !== null && porCodigo.has(o.codigo))
+        .map((o) => porCodigo.get(o.codigo)!);
+      return { jogo, col, origens, y: origens.length ? origens.reduce((t, o) => t + o.y, 0) / origens.length : NaN };
+    });
+    let anterior = -Infinity;
+    itens.forEach((item) => {
+      if (Number.isNaN(item.y)) item.y = anterior === -Infinity ? 0 : anterior + PASSO;
+      if (item.y < anterior + PASSO) item.y = anterior + PASSO;
+      anterior = item.y;
+      porCodigo.set(item.jogo.codigo, item);
+      todos.push(item);
+    });
+  });
+  return todos;
+}
+
+function CartaoCompacto({ item, calc, duplaPorId, admin, abrir }: {
+  item: Posicionado; calc: Map<string, PartidaCalculada>; duplaPorId: Map<string, Dupla>;
+  admin: boolean; abrir: (codigo: string) => void;
+}) {
+  const jogo = item.jogo;
+  const concluida = jogo.estado === "concluida";
+  const clicavel = admin && (jogo.estado === "pronta" || jogo.estado === "concluida");
+  const lado = (vaga: Vaga, fonte: PartidaCalculada["fonte_a"], ganhou: boolean | null, placar: number | null) => {
+    if (vaga.tipo !== "dupla") {
+      return (
+        <div className="tc-slot vazio">
+          <i className="tc-seed" />
+          <span className="tc-nome">{vaga.tipo === "folga" ? "Folga" : rotuloDaFonte(fonte, calc)}</span>
+          <b className="tc-placar" />
+        </div>
+      );
+    }
+    const dupla = duplaPorId.get(vaga.id);
+    return (
+      <div className={`tc-slot ${ganhou === true ? "ganhou" : ganhou === false ? "perdeu" : ""}`}>
+        <i className="tc-seed">{dupla?.seed ?? ""}</i>
+        <span className="tc-nome" title={nomeDupla(dupla)}>{nomeDupla(dupla)}</span>
+        <b className="tc-placar">{concluida ? (placar ?? (ganhou ? "✓" : "")) : ""}</b>
+      </div>
+    );
+  };
+  const venceuA = concluida ? jogo.vencedor_id === (jogo.a.tipo === "dupla" ? jogo.a.id : "") : null;
+  const conteudo = (
+    <>
+      {lado(jogo.a, jogo.fonte_a, venceuA, jogo.placar_a)}
+      {lado(jogo.b, jogo.fonte_b, venceuA === null ? null : !venceuA, jogo.placar_b)}
+    </>
+  );
+  const estilo = { left: item.col * COL_L, top: item.y - CARTAO_A / 2 };
+  const classe = `tc-cartao ${jogo.estado}`;
+  if (jogo.estado === "nao_necessaria") {
+    return <div className={`${classe} sem-jogo`} style={estilo}><span>Jogo {jogo.numero}: não foi necessário</span></div>;
+  }
+  return clicavel
+    ? <button className={classe} style={estilo} onClick={() => abrir(jogo.codigo)}>{conteudo}</button>
+    : <div className={classe} style={estilo}>{conteudo}</div>;
+}
+
+function SecaoDesenhada({ titulos, itens, calc, duplaPorId, admin, abrir }: {
+  titulos: string[]; itens: Posicionado[]; calc: Map<string, PartidaCalculada>; duplaPorId: Map<string, Dupla>;
+  admin: boolean; abrir: (codigo: string) => void;
+}) {
+  const minY = Math.min(...itens.map((i) => i.y));
+  const deslocados = itens.map((i) => ({ ...i, y: i.y - minY + CARTAO_A / 2 + 4 }));
+  const mapa = new Map(deslocados.map((i) => [i.jogo.codigo, i]));
+  const altura = Math.max(...deslocados.map((i) => i.y)) + CARTAO_A / 2 + 8;
+  const largura = titulos.length * COL_L;
+  const vertical = (col: number) => col * COL_L - 30;
+  return (
+    <div className="tc-secao" style={{ width: largura }}>
+      <div className="tc-cabecas">
+        {titulos.map((t, i) => <div key={i} style={{ width: COL_L - 2 }}>{t}</div>)}
+      </div>
+      <div className="tc-area" style={{ height: altura, width: largura }}>
+        <svg width={largura} height={altura} className="tc-linhas" aria-hidden="true">
+          {deslocados.map((it) => {
+            const v = vertical(it.col);
+            const origens = it.origens.map((o) => mapa.get(o.jogo.codigo)!).filter(Boolean);
+            if (!origens.length) return null;
+            const saidaX = (o: Posicionado) => o.col * COL_L + CARTAO_L;
+            const ys = [...origens.map((o) => o.y), it.y];
+            return (
+              <g key={it.jogo.codigo}>
+                {origens.map((o) => <line key={o.jogo.codigo} x1={saidaX(o)} y1={o.y} x2={v} y2={o.y} />)}
+                <line x1={v} y1={Math.min(...ys)} x2={v} y2={Math.max(...ys)} />
+                <line x1={v} y1={it.y} x2={v + 8} y2={it.y} />
+              </g>
+            );
+          })}
+          {deslocados.map((it) => {
+            const tem = it.origens.length > 0;
+            const x = tem ? it.col * COL_L - 6 : it.col * COL_L - 6;
+            return <text key={`n${it.jogo.codigo}`} x={x} y={it.y + 4} textAnchor="end">{it.jogo.numero ?? ""}</text>;
+          })}
+        </svg>
+        {deslocados.map((it) => (
+          <CartaoCompacto key={it.jogo.codigo} item={it} calc={calc} duplaPorId={duplaPorId} admin={admin} abrir={abrir} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ChaveView({ calc, duplaPorId, admin, abrir }: {
+  calc: Map<string, PartidaCalculada>; derrotas?: Map<string, number>; duplaPorId: Map<string, Dupla>;
   admin: boolean; abrir: (codigo: string) => void;
 }) {
   const todos = [...calc.values()];
-  const secoes: Chave[] = ["vencedores", "perdedores", "final"];
+  const reais = (chave: Chave) => todos.filter((j) => j.chave === chave && j.estado !== "folga");
+  const rodadasDe = (jogos: PartidaCalculada[]) => [...new Set(jogos.map((j) => j.rodada))].sort((a, b) => a - b);
+
+  // Vencedores: rodadas + Final (como última coluna, igual ao Challonge)
+  const v = reais("vencedores");
+  const f = reais("final");
+  const finais = f.filter((j) => j.codigo !== "T3");
+  const t3 = f.filter((j) => j.codigo === "T3");
+  const colV = [...rodadasDe(v).map((r) => v.filter((j) => j.rodada === r)), ...rodadasDe(finais).map((r) => finais.filter((j) => j.rodada === r))];
+  const titulosV = [
+    ...rodadasDe(v).map((r) => tituloDaRodada(todos, "vencedores", r)),
+    ...rodadasDe(finais).map((r) => tituloDaRodada(todos, "final", r)),
+  ];
+  // Perdedores: fases + disputa de 3º lugar
+  const p = reais("perdedores");
+  const colP = [...rodadasDe(p).map((r) => p.filter((j) => j.rodada === r)), ...t3.map((j) => [j])];
+  const titulosP = [...rodadasDe(p).map((r) => tituloDaRodada(todos, "perdedores", r)), ...t3.map(() => "Disputa de 3º lugar")];
+
+  const itensV = montarSecao(colV, calc, "vencedores");
+  // a Final nasce na chave "final": liga ao último jogo dos vencedores
+  const lig = new Map(itensV.map((i) => [i.jogo.codigo, i]));
+  itensV.forEach((i) => {
+    if (i.jogo.chave !== "final") return;
+    i.origens = [i.jogo.fonte_a, i.jogo.fonte_b]
+      .map((fonte) => origemReal(fonte, calc, "vencedores"))
+      .filter((o): o is PartidaCalculada => o !== null && lig.has(o.codigo))
+      .map((o) => lig.get(o.codigo)!);
+    if (i.origens.length) i.y = i.origens.reduce((t, o) => t + o.y, 0) / i.origens.length;
+  });
+  const itensP = montarSecao(colP, calc, "perdedores");
+  const ultimaP = itensP.filter((i) => i.jogo.chave === "perdedores").sort((x, y) => y.col - x.col)[0];
+  itensP.forEach((i) => { if (i.jogo.codigo === "T3" && ultimaP) i.y = ultimaP.y; });
+
   return (
-    <section className="tn-bracket">
-      <div className="tn-legend">
-        <span><Vidas derrotas={0} /> 2 vidas</span>
-        <span><Vidas derrotas={1} /> 1 vida</span>
-        <span className="tn-legend-hint">Arraste para o lado para ver todas as rodadas</span>
+    <section className="tn-bracket tc">
+      <p className="tc-dica">Arraste para o lado para ver todas as rodadas</p>
+      <div className="tc-painel">
+        <div className="tn-scroll">
+          {itensV.length > 0 && <SecaoDesenhada titulos={titulosV} itens={itensV} calc={calc} duplaPorId={duplaPorId} admin={admin} abrir={abrir} />}
+          {itensP.length > 0 && <SecaoDesenhada titulos={titulosP} itens={itensP} calc={calc} duplaPorId={duplaPorId} admin={admin} abrir={abrir} />}
+        </div>
       </div>
-      {secoes.map((chave) => {
-        const jogos = todos.filter((j) => j.chave === chave);
-        if (!jogos.length) return null;
-        // Rodadas só de folgas não têm jogo nenhum: não aparecem.
-        const rodadas = [...new Set(jogos.map((j) => j.rodada))]
-          .filter((r) => jogos.some((j) => j.rodada === r && j.estado !== "folga"))
-          .sort((a, b) => a - b);
-        const folgasR1 = chave === "vencedores" ? jogos.filter((j) => j.rodada === 1 && j.estado === "folga").length : 0;
-        const tituloRodada = (rodada: number) => tituloDaRodada(todos, chave, rodada);
-        return (
-          <div key={chave} className={`tn-bracket-section ${chave}`}>
-            <h2>{nomeChave[chave]}</h2>
-            {folgasR1 > 0 && (
-              <p className="tn-section-hint">
-                Com {duplaPorId.size} duplas a chave fecha em {jogos.filter((j) => j.rodada === 1).length * 2} vagas: as {folgasR1} primeiras da lista
-                (cabeças de chave) estreiam na 2ª rodada.
-              </p>
-            )}
-            {chave === "perdedores" && <p className="tn-section-hint">Quem perde uma vez vem para cá. Perdeu de novo, está fora.</p>}
-            {chave === "final" && (
-              <p className="tn-section-hint">
-                {jogos.some((j) => j.codigo === "F2")
-                  ? "Se a dupla da chave dos perdedores vencer, as duas ficam com 1 derrota e há final de desempate."
-                  : "Jogo único: quem vencer é a campeã."}
-              </p>
-            )}
-            <div className="tn-scroll">
-              <div className="tn-rounds">
-                {rodadas.map((rodada) => (
-                  <div className="tn-round" key={rodada}>
-                    <h3>{tituloRodada(rodada)}</h3>
-                    <div className="tn-round-games">
-                      {jogos.filter((j) => j.rodada === rodada).sort((a, b) => a.posicao - b.posicao).map((j) => (
-                        <CartaoJogo key={j.codigo} jogo={j} calc={calc} duplaPorId={duplaPorId} admin={admin} abrir={abrir} derrotas={derrotas} />
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        );
-      })}
     </section>
   );
 }
