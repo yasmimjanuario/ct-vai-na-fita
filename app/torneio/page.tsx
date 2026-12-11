@@ -577,6 +577,7 @@ const COL_L = 252;
 const CARTAO_A = 48;
 const PASSO = 64;
 const CAB_A = 26;
+const MARGEM = 30; // espaço à esquerda para o número dos jogos da 1ª coluna
 
 type Posicionado = { jogo: PartidaCalculada; col: number; y: number; origens: Posicionado[] };
 
@@ -669,7 +670,7 @@ function CartaoCompacto({ item, calc, duplaPorId, admin, abrir }: {
       {lado(jogo.b, jogo.fonte_b, venceuA === null ? null : !venceuA, jogo.placar_b)}
     </>
   );
-  const estilo = { left: item.col * COL_L, top: item.y - CARTAO_A / 2 };
+  const estilo = { left: item.col * COL_L + MARGEM, top: item.y - CARTAO_A / 2 };
   const classe = `tc-cartao ${jogo.estado}`;
   if (jogo.estado === "nao_necessaria") {
     return <div className={`${classe} sem-jogo`} style={estilo}><span>Jogo {jogo.numero}: não foi necessário</span></div>;
@@ -687,15 +688,16 @@ function SecaoDesenhada({ titulos, itens, calc, duplaPorId, admin, abrir }: {
   const deslocados = itens.map((i) => ({ ...i, y: i.y - minY + CARTAO_A / 2 + 4 }));
   const mapa = new Map(deslocados.map((i) => [i.jogo.codigo, i]));
   const altura = Math.max(...deslocados.map((i) => i.y)) + CARTAO_A / 2 + 8;
-  const largura = titulos.length * COL_L;
+  const largura = titulos.length * COL_L + MARGEM;
   const vertical = (col: number) => col * COL_L - 30;
   return (
     <div className="tc-secao" style={{ width: largura }}>
       <div className="tc-cabecas">
-        {titulos.map((t, i) => <div key={i} style={{ width: COL_L - 2 }}>{t}</div>)}
+        {titulos.map((t, i) => <div key={i} style={{ width: COL_L - 2 + (i === 0 ? MARGEM : 0) }}>{t}</div>)}
       </div>
       <div className="tc-area" style={{ height: altura, width: largura }}>
         <svg width={largura} height={altura} className="tc-linhas" aria-hidden="true">
+          <g transform={`translate(${MARGEM},0)`}>
           {deslocados.map((it) => {
             const v = vertical(it.col);
             const origens = it.origens.map((o) => mapa.get(o.jogo.codigo)!).filter(Boolean);
@@ -715,6 +717,7 @@ function SecaoDesenhada({ titulos, itens, calc, duplaPorId, admin, abrir }: {
             const x = tem ? it.col * COL_L - 6 : it.col * COL_L - 6;
             return <text key={`n${it.jogo.codigo}`} x={x} y={it.y + 4} textAnchor="end">{it.jogo.numero ?? ""}</text>;
           })}
+          </g>
         </svg>
         {deslocados.map((it) => (
           <CartaoCompacto key={it.jogo.codigo} item={it} calc={calc} duplaPorId={duplaPorId} admin={admin} abrir={abrir} />
