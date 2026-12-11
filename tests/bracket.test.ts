@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { calcular, classificar, dependentesComResultado, gerarChave, ordemDeSeeds, type Resultado } from "../app/torneio/bracket.ts";
+import { calcular, classificar, dependentesComResultado, gerarChave, ordemDeSeeds, type Formato, type Resultado } from "../app/torneio/bracket.ts";
 
-function simular(n: number, sorteio: () => number) {
-  const partidas = gerarChave(n);
+const formatos: Formato[] = ["todas_jogam", "cabecas_de_chave"];
+
+function simular(n: number, sorteio: () => number, formato: Formato) {
+  const partidas = gerarChave(n, formato);
   const duplas = Array.from({ length: n }, (_, i) => `d${i + 1}`);
   const resultados: Record<string, Resultado> = {};
   let jogados = 0;
@@ -37,9 +39,9 @@ test("ordem de seeds padrão", () => {
 });
 
 test("toda dupla só sai com 2 derrotas e o campeonato sempre termina", () => {
-  for (let n = 2; n <= 40; n += 1) {
+  for (const formato of formatos) for (let n = 2; n <= 40; n += 1) {
     for (let semente = 1; semente <= 25; semente += 1) {
-      const { cls, jogados } = simular(n, gerador(n * 1000 + semente));
+      const { cls, jogados } = simular(n, gerador(n * 1000 + semente), formato);
       for (const [id, derrotas] of cls.derrotas) {
         if (id === cls.campea) assert.ok(derrotas <= 1, `N=${n}: campeã com ${derrotas} derrotas`);
         else assert.equal(derrotas, 2, `N=${n}: ${id} terminou com ${derrotas} derrotas`);
@@ -52,8 +54,8 @@ test("toda dupla só sai com 2 derrotas e o campeonato sempre termina", () => {
 });
 
 test("folgas: nenhum jogo de 1ª rodada tem duas folgas e números são sequenciais", () => {
-  for (let n = 2; n <= 64; n += 1) {
-    const partidas = gerarChave(n);
+  for (const formato of formatos) for (let n = 2; n <= 64; n += 1) {
+    const partidas = gerarChave(n, formato);
     const numeros = partidas.map((p) => p.numero).filter((x): x is number => x !== null).sort((a, b) => a - b);
     assert.deepEqual(numeros, numeros.map((_, i) => i + 1));
     // jogos possíveis: 2n-2 + final de desempate
@@ -62,7 +64,7 @@ test("folgas: nenhum jogo de 1ª rodada tem duas folgas e números são sequenci
 });
 
 test("jogo só aparece pronto depois que as duas duplas estão definidas", () => {
-  const partidas = gerarChave(6);
+  const partidas = gerarChave(6, "cabecas_de_chave");
   const duplas = ["a", "b", "c", "d", "e", "f"];
   const calc = calcular(partidas, {}, duplas);
   const prontas = [...calc.values()].filter((p) => p.estado === "pronta").map((p) => p.numero);
@@ -87,4 +89,27 @@ test("não deixa desfazer jogo cujo resultado já foi usado", () => {
   const calc = calcular(partidas, resultados, duplas);
   assert.equal(dependentesComResultado("V1-1", calc).length, 1);
   assert.equal(dependentesComResultado("V2-1", calc).length, 0);
+});
+
+test("todas jogam: com 9 duplas, 8 jogam a 1ª rodada e só a dupla 1 espera", () => {
+  const partidas = gerarChave(9, "todas_jogam");
+  const r1 = partidas.filter((p) => p.chave === "vencedores" && p.rodada === 1);
+  assert.equal(r1.length, 4);
+  const seeds = r1.flatMap((p) => [p.fonte_a, p.fonte_b]).map((f) => (f.tipo === "seed" ? f.seed : 0)).sort((a, b) => a - b);
+  assert.deepEqual(seeds, [2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.ok(partidas.every((p) => p.numero !== null), "não deve existir jogo de folga");
+});
+
+test("todas jogam: nenhuma dupla espera duas rodadas seguidas na chave dos vencedores", () => {
+  for (let n = 2; n <= 40; n += 1) {
+    const partidas = gerarChave(n, "todas_jogam");
+    const usadas = (rodada: number) => new Set(partidas.filter((p) => p.chave === "vencedores" && p.rodada === rodada)
+      .flatMap((p) => [p.fonte_a, p.fonte_b]).map((f) => JSON.stringify(f)));
+    const rodadas = Math.max(...partidas.filter((p) => p.chave === "vencedores").map((p) => p.rodada));
+    for (let r = 1; r < rodadas; r += 1) {
+      const proxima = [...usadas(r + 1)].map((f) => JSON.parse(f));
+      const esperaram = proxima.filter((f) => f.tipo === "seed" || (f.tipo === "vencedor" && !f.codigo.startsWith(`V${r}-`)));
+      assert.ok(esperaram.length <= 1, `N=${n}: ${esperaram.length} duplas esperaram na rodada ${r}`);
+    }
+  }
 });

@@ -239,3 +239,12 @@ button.tn-game { cursor: pointer; }
   .tn-actions { grid-template-columns: 1fr; }
   .tn-actions .tn-secondary { width: 100%; }
 }
+
+/* Escolha do formato */
+.tn-format { display: grid; gap: 8px; margin-top: 18px; }
+.tn-format > span { font-size: .72rem; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; color: var(--tn-green); }
+.tn-format label { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--tn-line); border-radius: 14px; padding: 12px; cursor: pointer; }
+.tn-format label.on { border-color: var(--tn-lime); background: #f6fbe6; }
+.tn-format input { margin-top: 3px; accent-color: var(--tn-green); }
+.tn-format strong { display: block; font-size: .9rem; }
+.tn-format small { display: block; color: var(--tn-muted); font-size: .76rem; line-height: 1.4; margin-top: 2px; }

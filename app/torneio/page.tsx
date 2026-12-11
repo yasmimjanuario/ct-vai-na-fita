@@ -5,7 +5,7 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   calcular, classificar, dependentesComResultado, gerarChave, nomeDaRodada, rotuloDaFonte,
-  type Chave, type PartidaCalculada, type Vaga,
+  type Chave, type Formato, type PartidaCalculada, type Vaga,
 } from "./bracket";
 import { api, carregarCampeonato, carregarCampeonatos, supabase, type Campeonato, type Categoria, type Dupla, type Partida } from "./dados";
 
@@ -234,10 +234,11 @@ export default function TorneioPage() {
             <Inscricoes
               categoria={categoria} duplas={duplas} admin={admin} salvando={salvando}
               salvar={(lista) => executar(() => api.salvarDuplas(pin!, categoria.id, lista))}
-              gerar={() => {
-                const geradas = gerarChave(duplas.length);
+              gerar={(formato) => {
+                const geradas = gerarChave(duplas.length, formato);
                 const folgas = geradas.filter((p) => p.chave === "vencedores" && p.rodada === 1 && p.numero === null).length;
-                const msg = `Gerar a chave com ${duplas.length} duplas?${folgas ? ` ${folgas} dupla(s) do topo da lista terão folga na 1ª rodada.` : ""} Depois disso as duplas ficam travadas.`;
+                const espera = formato === "todas_jogam" && duplas.length % 2 === 1;
+                const msg = `Gerar a chave com ${duplas.length} duplas?${folgas ? ` ${folgas} dupla(s) do topo da lista passam direto para a 2ª rodada.` : ""}${espera ? " Como o número é ímpar, a dupla 1 da lista espera a 1ª rodada." : ""} Depois disso as duplas ficam travadas.`;
                 if (!window.confirm(msg)) return;
                 void executar(() => api.gerarChave(pin!, categoria.id, geradas), "Chave gerada!");
               }}
@@ -263,7 +264,7 @@ export default function TorneioPage() {
                 ))}
               </div>
               {aba === "chave" && <ChaveView calc={calculo.calc} derrotas={calculo.cls.derrotas} duplaPorId={duplaPorId} admin={admin} abrir={setJogoAberto} />}
-              {aba === "jogos" && <JogosView calc={calculo.calc} duplaPorId={duplaPorId} admin={admin} abrir={setJogoAberto} totalV={Math.max(...partidas.filter((p) => p.chave === "vencedores").map((p) => p.rodada))} totalP={Math.max(0, ...partidas.filter((p) => p.chave === "perdedores").map((p) => p.rodada))} />}
+              {aba === "jogos" && <JogosView calc={calculo.calc} duplaPorId={duplaPorId} admin={admin} abrir={setJogoAberto} />}
               {aba === "duplas" && <DuplasView duplas={duplas} cls={calculo.cls} />}
             </>
           ) : (
@@ -383,9 +384,10 @@ export default function TorneioPage() {
 function Inscricoes({ categoria, duplas, admin, salvando, salvar, gerar }: {
   categoria: Categoria; duplas: Dupla[]; admin: boolean; salvando: boolean;
   salvar: (lista: Pick<Dupla, "id" | "atleta1" | "atleta2">[]) => Promise<unknown>;
-  gerar: () => void;
+  gerar: (formato: Formato) => void;
 }) {
   const [a1, setA1] = useState("");
+  const [formato, setFormato] = useState<Formato>("todas_jogam");
   const [a2, setA2] = useState("");
   const lista = duplas.map(({ id, atleta1, atleta2 }) => ({ id, atleta1, atleta2 }));
 
@@ -447,10 +449,23 @@ function Inscricoes({ categoria, duplas, admin, salvando, salvar, gerar }: {
           </ol>
         ) : <div className="tn-empty-small">Nenhuma dupla cadastrada ainda.</div>}
         {admin && (
-          <div className="tn-actions">
-            <button className="tn-secondary" onClick={sortear} disabled={duplas.length < 2 || salvando}>🎲 Sortear ordem</button>
-            <button className="tn-dark" onClick={gerar} disabled={duplas.length < 2 || salvando}>Gerar chave com {duplas.length} duplas →</button>
-          </div>
+          <>
+            <div className="tn-format">
+              <span>Formato da 1ª rodada</span>
+              <label className={formato === "todas_jogam" ? "on" : ""}>
+                <input type="radio" name="formato" checked={formato === "todas_jogam"} onChange={() => setFormato("todas_jogam")} />
+                <div><strong>Todas jogam</strong><small>Todas as duplas jogam a 1ª rodada. Se o número for ímpar, só a dupla 1 da lista espera.</small></div>
+              </label>
+              <label className={formato === "cabecas_de_chave" ? "on" : ""}>
+                <input type="radio" name="formato" checked={formato === "cabecas_de_chave"} onChange={() => setFormato("cabecas_de_chave")} />
+                <div><strong>Cabeças de chave passam direto</strong><small>A chave fecha em 4, 8 ou 16: as primeiras da lista pulam a 1ª rodada e as demais jogam uma preliminar.</small></div>
+              </label>
+            </div>
+            <div className="tn-actions">
+              <button className="tn-secondary" onClick={sortear} disabled={duplas.length < 2 || salvando}>🎲 Sortear ordem</button>
+              <button className="tn-dark" onClick={() => gerar(formato)} disabled={duplas.length < 2 || salvando}>Gerar chave com {duplas.length} duplas →</button>
+            </div>
+          </>
         )}
       </div>
     </section>
@@ -521,6 +536,20 @@ function CartaoJogo({ jogo, calc, duplaPorId, admin, abrir, derrotas }: {
     : <div className={`tn-match ${jogo.estado}`}>{conteudo}</div>;
 }
 
+function tituloDaRodada(todos: PartidaCalculada[], chave: Chave, rodada: number): string {
+  const jogos = todos.filter((j) => j.chave === chave);
+  const total = Math.max(...jogos.map((j) => j.rodada));
+  const jogosNa = (r: number) => jogos.filter((j) => j.rodada === r && j.estado !== "folga").length;
+  if (chave === "vencedores") {
+    if (rodada === 1 && jogos.some((j) => j.rodada === 1 && j.estado === "folga")) return "Preliminar";
+    if (rodada === total) return "Final dos vencedores";
+    if (rodada === total - 1 && jogosNa(rodada) === 2) return "Semifinal";
+    if (rodada === total - 2 && jogosNa(rodada) === 4 && jogosNa(rodada + 1) === 2) return "Quartas";
+    return `${rodada}ª rodada`;
+  }
+  return nomeDaRodada(chave, rodada, total);
+}
+
 function ChaveView({ calc, derrotas, duplaPorId, admin, abrir }: {
   calc: Map<string, PartidaCalculada>; derrotas: Map<string, number>; duplaPorId: Map<string, Dupla>;
   admin: boolean; abrir: (codigo: string) => void;
@@ -537,13 +566,12 @@ function ChaveView({ calc, derrotas, duplaPorId, admin, abrir }: {
       {secoes.map((chave) => {
         const jogos = todos.filter((j) => j.chave === chave);
         if (!jogos.length) return null;
-        const total = Math.max(...jogos.map((j) => j.rodada));
         // Rodadas só de folgas não têm jogo nenhum: não aparecem.
         const rodadas = [...new Set(jogos.map((j) => j.rodada))]
           .filter((r) => jogos.some((j) => j.rodada === r && j.estado !== "folga"))
           .sort((a, b) => a - b);
         const folgasR1 = chave === "vencedores" ? jogos.filter((j) => j.rodada === 1 && j.estado === "folga").length : 0;
-        const tituloRodada = (rodada: number) => (chave === "vencedores" && rodada === 1 && folgasR1 > 0 ? "Preliminar" : nomeDaRodada(chave, rodada, total));
+        const tituloRodada = (rodada: number) => tituloDaRodada(todos, chave, rodada);
         return (
           <div key={chave} className={`tn-bracket-section ${chave}`}>
             <h2>{nomeChave[chave]}</h2>
@@ -579,10 +607,11 @@ function ChaveView({ calc, derrotas, duplaPorId, admin, abrir }: {
 // ======================================================================
 // Jogos (lista para operar na quadra)
 // ======================================================================
-function JogosView({ calc, duplaPorId, admin, abrir, totalV, totalP }: {
+function JogosView({ calc, duplaPorId, admin, abrir }: {
   calc: Map<string, PartidaCalculada>; duplaPorId: Map<string, Dupla>; admin: boolean;
-  abrir: (codigo: string) => void; totalV: number; totalP: number;
+  abrir: (codigo: string) => void;
 }) {
+  const todos = [...calc.values()];
   const jogos = [...calc.values()].filter((j) => j.numero !== null).sort((a, b) => a.numero! - b.numero!);
   const grupos: { titulo: string; itens: PartidaCalculada[] }[] = [
     { titulo: "Prontos para jogar", itens: jogos.filter((j) => j.estado === "pronta") },
@@ -600,7 +629,7 @@ function JogosView({ calc, duplaPorId, admin, abrir, totalV, totalP }: {
               <>
                 <span className="tn-game-num">{j.numero}</span>
                 <div className="tn-game-body">
-                  <span className="tn-game-meta">{nomeChave[j.chave]} • {nomeDaRodada(j.chave, j.rodada, j.chave === "vencedores" ? totalV : totalP)}</span>
+                  <span className="tn-game-meta">{nomeChave[j.chave]} • {tituloDaRodada(todos, j.chave, j.rodada)}</span>
                   <div className={j.estado === "concluida" && j.vencedor_id && j.a.tipo === "dupla" && j.vencedor_id === j.a.id ? "w" : ""}>
                     {nome(j.a, j.fonte_a)} {j.estado === "concluida" && j.placar_a !== null && <b>{j.placar_a}</b>}
                   </div>

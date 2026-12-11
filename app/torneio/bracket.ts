@@ -134,11 +134,110 @@ function esqueleto(totalDuplas: number): Omit<PartidaBase, "numero">[] {
   return partidas;
 }
 
+/**
+ * Formato "todas jogam": todas as duplas entram na 1ª rodada. Quando a rodada tem
+ * número ímpar, só 1 dupla espera (a que chegou ali jogando mais), sem jogos de folga.
+ * A chave dos perdedores segue a mesma regra.
+ */
+type Vagas = { fonte: Fonte; jogos: number }[];
+
+function esqueletoTodasJogam(totalDuplas: number): Omit<PartidaBase, "numero">[] {
+  if (totalDuplas < 2) throw new Error("São necessárias pelo menos 2 duplas.");
+  const partidas: Omit<PartidaBase, "numero">[] = [];
+
+  // 1ª rodada: se ímpar, a dupla 1 (cabeça de chave) espera; as demais jogam 2×último, 3×penúltimo...
+  const seeds = Array.from({ length: totalDuplas }, (_, i) => i + 1);
+  const espera = totalDuplas % 2 === 1 ? seeds.shift()! : null;
+  const pares = Array.from({ length: seeds.length / 2 }, (_, k) => [seeds[k], seeds[seeds.length - 1 - k]]);
+  const ordemPares = ordemDeSeeds(tamanhoDaChave(Math.max(pares.length, 1))).filter((s) => s <= pares.length);
+  let vagas: Vagas = ordemPares.flatMap((s) => pares[s - 1].map((seed) => ({ fonte: { tipo: "seed", seed } as Fonte, jogos: 0 })));
+  if (espera) vagas.unshift({ fonte: { tipo: "seed", seed: espera }, jogos: 0 });
+
+  /** Joga uma rodada: pareia vizinhos; se ímpar, quem jogou mais espera (empate: o de baixo). */
+  const jogarRodada = (lista: Vagas, prefixo: "V" | "P", chave: Chave, rodada: number, esperaForcada?: number) => {
+    let esperaIdx = -1;
+    if (lista.length % 2 === 1 && esperaForcada !== undefined) {
+      esperaIdx = esperaForcada;
+    } else if (lista.length % 2 === 1) {
+      const maior = Math.max(...lista.map((v) => v.jogos));
+      esperaIdx = lista.map((v) => v.jogos).lastIndexOf(maior);
+    }
+    const proximas: Vagas = [];
+    const perdedores: Vagas = [];
+    let posicao = 0;
+    for (let i = 0; i < lista.length; i += 1) {
+      if (i === esperaIdx) { proximas.push(lista[i]); continue; }
+      let j = i + 1;
+      if (j === esperaIdx) j += 1;
+      const a = lista[i];
+      const b = lista[j];
+      const codigo = cod(prefixo, rodada, posicao);
+      partidas.push({ codigo, chave, rodada, posicao, fonte_a: a.fonte, fonte_b: b.fonte });
+      const jogos = Math.max(a.jogos, b.jogos) + 1;
+      proximas.push({ fonte: { tipo: "vencedor", codigo }, jogos });
+      perdedores.push({ fonte: { tipo: "perdedor", codigo }, jogos });
+      posicao += 1;
+      if (j === i + 2) proximas.push(lista[i + 1]); // a que esperava fica no lugar dela
+      i = j;
+    }
+    return { proximas, perdedores };
+  };
+
+  // Chave dos vencedores
+  const perdedoresPorRodada: Vagas[] = [];
+  let rodadaV = 0;
+  while (vagas.length > 1) {
+    rodadaV += 1;
+    // Na 1ª rodada quem espera (se ímpar) é a dupla 1, que está na frente da lista
+    const r = jogarRodada(vagas, "V", "vencedores", rodadaV, rodadaV === 1 && espera ? 0 : undefined);
+    perdedoresPorRodada.push(r.perdedores);
+    vagas = r.proximas;
+  }
+  const campeaoV = vagas[0].fonte;
+
+  // Chave dos perdedores
+  let rodadaP = 0;
+  let sobreviventes: Vagas = [];
+  perdedoresPorRodada.forEach((novos, indice) => {
+    if (indice === 0) {
+      sobreviventes = novos;
+    } else {
+      // Quem cai agora enfrenta quem já está na chave dos perdedores
+      const misturado: Vagas = [];
+      for (let k = 0; k < Math.max(sobreviventes.length, novos.length); k += 1) {
+        if (sobreviventes[k]) misturado.push(sobreviventes[k]);
+        if (novos[k]) misturado.push(novos[k]);
+      }
+      sobreviventes = misturado;
+      if (sobreviventes.length > 1) {
+        rodadaP += 1;
+        sobreviventes = jogarRodada(sobreviventes, "P", "perdedores", rodadaP).proximas;
+      }
+    }
+    const alvo = indice + 1 < perdedoresPorRodada.length ? perdedoresPorRodada[indice + 1].length : 1;
+    while (sobreviventes.length > Math.max(alvo, 1)) {
+      rodadaP += 1;
+      sobreviventes = jogarRodada(sobreviventes, "P", "perdedores", rodadaP).proximas;
+    }
+  });
+  const campeaoP = sobreviventes[0].fonte;
+
+  partidas.push({ codigo: "F1", chave: "final", rodada: 1, posicao: 0, fonte_a: campeaoV, fonte_b: campeaoP });
+  partidas.push({
+    codigo: "F2", chave: "final", rodada: 2, posicao: 0,
+    fonte_a: { tipo: "vencedor", codigo: "F1" }, fonte_b: { tipo: "perdedor", codigo: "F1" },
+  });
+  return partidas;
+}
+
 const ordemChave: Record<Chave, number> = { vencedores: 0, perdedores: 1, final: 2 };
 
+export type Formato = "todas_jogam" | "cabecas_de_chave";
+
 /** Gera a chave completa, numerando os jogos na ordem em que podem ser disputados. */
-export function gerarChave(totalDuplas: number): PartidaBase[] {
-  const base = esqueleto(totalDuplas).map((p) => ({ ...p, numero: null as number | null }));
+export function gerarChave(totalDuplas: number, formato: Formato = "todas_jogam"): PartidaBase[] {
+  const partidasBase = formato === "todas_jogam" ? esqueletoTodasJogam(totalDuplas) : esqueleto(totalDuplas);
+  const base = partidasBase.map((p) => ({ ...p, numero: null as number | null }));
   const ids = Array.from({ length: totalDuplas }, (_, i) => `seed-${i + 1}`);
   const calc = calcular(base, {}, ids);
   const porCodigo = new Map(base.map((p) => [p.codigo, p]));
